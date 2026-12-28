@@ -1744,36 +1744,34 @@ float traceWhiteDiamondChannel(
 }
 
 // Monograph v2.0 Colored-Gem & Fancy-Diamond Multi-Bounce Spectral Ray Tracer (7-Band Continuous):
-//   - Independent orthogonal polarization Beer-Lambert accumulation (Eq. 2.2 & 2.3)
-//   - Biaxial Trichroism tensor (Eq. 2.3): σ_eff = l²σ_α + m²σ_β + n²σ_γ
-//   - Spectral band weighting bandRgbNorm projects HDR studio illumination onto wavelength λ_k
-//   - Jung et al. (EGSR 2018) BBRRDF fluorescence
-float traceColoredSpectralBand(
+//   - Traces each dispersive wavelength uIorSpec[k] along its exact Snell/TIR path (660..435 nm)
+//   - Accumulates EXACT vec3 Beer-Lambert transmittance (uSigmaA / uSigmaAE / uSigmaA3) per channel
+//     so overlapping CIE sRGB weights (e.g. 615nm [0.41, 0.12, 0]) NEVER leak green into pure red
+//     Ruby/Spinel — guaranteeing 1:1 hue/brightness match between dragging and full static settle!
+//   - Independent orthogonal polarization (Eq. 2.3) + Biaxial Trichroism + Jung et al. Fluorescence
+vec3 traceColoredSpectralBand(
   vec3 oEntry,
   vec3 ILocal,
   vec3 nEntry,
   float nCh,
-  float sigmaO,
-  float sigmaE,
-  float sigma3,
-  vec3 bandRgbNorm,
+  vec3 wBand,
   int polMode,
-  out float outFluo,
+  out vec3 outFluo,
   out float outPathMm
 ) {
-  outFluo = 0.0;
+  outFluo = vec3(0.0);
   outPathMm = 0.0;
 
   vec3 r = refract(ILocal, nEntry, 1.0 / nCh);
-  if (length(r) < 1e-5) return 0.0;
+  if (length(r) < 1e-5) return vec3(0.0);
   r = normalize(r);
 
   vec3 o = oEntry + r * 0.002;
 
-  float radiance = 0.0;
+  vec3 radiance = vec3(0.0);
   float throughput = 1.0;
-  float transO = 1.0;
-  float transE = 1.0;
+  vec3 transO = vec3(1.0);
+  vec3 transE = vec3(1.0);
   float totalPathMm = 0.0;
 
   vec3 cZ = normalize(uCrystalAxis);
@@ -1794,23 +1792,21 @@ float traceColoredSpectralBand(
       float cosC = dot(r, cZ);
       float cos2C = cosC * cosC;
       float sin2C = max(0.0, 1.0 - cos2C);
-      transO *= exp(-sigmaO * tHit);
-      transE *= exp(-(sigmaO * cos2C + sigmaE * sin2C) * tHit);
+      transO *= exp(-uSigmaA * tHit);
+      transE *= exp(-(uSigmaA * cos2C + uSigmaAE * sin2C) * tHit);
     } else if (uPleochroicStrength > 0.001 && uOpticalClass == 2) {
       float l2 = dot(r, cX); l2 *= l2;
       float m2 = dot(r, cY); m2 *= m2;
       float n2 = dot(r, cZ); n2 *= n2;
-      float sigMode1 = sigmaO * (1.0 - l2) + sigmaE * l2;
-      float sigMode2 = sigmaO * l2 + sigmaE * m2 + sigma3 * n2;
-      transO *= exp(-sigMode1 * tHit);
-      transE *= exp(-sigMode2 * tHit);
+      transO *= exp(-(uSigmaA * (1.0 - l2) + uSigmaAE * l2) * tHit);
+      transE *= exp(-(uSigmaA * l2 + uSigmaAE * m2 + uSigmaA3 * n2) * tHit);
     } else {
-      float seg = exp(-sigmaO * tHit);
+      vec3 seg = exp(-uSigmaA * tHit);
       transO *= seg;
       transE *= seg;
     }
 
-    float trans;
+    vec3 trans;
     if (polMode == 1) {
       trans = transO;
     } else if (polMode == 2) {
@@ -1830,17 +1826,15 @@ float traceColoredSpectralBand(
       if (length(exitLocal) > 1e-5) {
         vec3 exitWorld = normalize(uLocalToWorldRot * normalize(exitLocal));
         vec3 envHdr = sampleStudioHdrColored(exitWorld, true);
-        float envCh = dot(envHdr, bandRgbNorm);
         float Tint = 1.0 - Rint;
-        radiance += throughput * Tint * trans * envCh;
+        radiance += throughput * Tint * trans * envHdr * wBand;
 
         if (uFluorescenceStrength > 0.001) {
           float specUv = clamp(dot(envHdr, vec3(0.10, 0.25, 0.65)), 0.0, 4.5);
           float excField = 0.12 + 0.34 * specUv;
           float absFrac = 1.0 - exp(-0.18 * totalPathMm);
-          float fCh = dot(uFluorescenceColor, bandRgbNorm);
-          float selfTrans = mix(0.55, 1.0, trans);
-          outFluo += throughput * Tint * uFluorescenceStrength * absFrac * excField * selfTrans * fCh;
+          vec3 selfTrans = mix(vec3(0.55), trans, 0.50);
+          outFluo += throughput * Tint * uFluorescenceStrength * absFrac * excField * selfTrans * uFluorescenceColor * wBand;
         }
       }
       throughput *= Rint;
@@ -1849,18 +1843,19 @@ float traceColoredSpectralBand(
     r = normalize(reflect(r, hitN));
     o = o + r * 0.002;
 
-    if (throughput < 0.014 || max(transO, transE) < 0.003) break;
+    float maxT = max(max(transO.r, max(transO.g, transO.b)), max(transE.r, max(transE.g, transE.b)));
+    if (throughput < 0.014 || maxT < 0.003) break;
   }
 
-  float finalTrans =
+  vec3 finalTrans =
     (polMode == 1)
       ? transO
       : ((polMode == 2) ? transE : mix(transO, 0.5 * (transO + transE), uPleochroicStrength));
-  if (throughput > 0.016 && finalTrans > 0.004) {
+  float maxFinalT = max(finalTrans.r, max(finalTrans.g, finalTrans.b));
+  if (throughput > 0.016 && maxFinalT > 0.004) {
     vec3 escWorld = normalize(uLocalToWorldRot * r);
     vec3 envEsc = sampleStudioHdrColored(escWorld, true);
-    float envCh = dot(envEsc, bandRgbNorm);
-    radiance += throughput * finalTrans * envCh * 0.62;
+    radiance += throughput * finalTrans * envEsc * wBand * 0.60;
   }
 
   outPathMm = totalPathMm;
@@ -2082,20 +2077,13 @@ void main() {
 
     for (int k = 0; k < NUM_SPECTRAL_BANDS; k++) {
       vec3 wBand = uSpecRgbW[k];
-      float wSum = max(1e-4, wBand.r + wBand.g + wBand.b);
-      vec3 bandRgbNorm = wBand / wSum;
-
-      float sigO_k = evalSpectralSigma(uSigmaA, bandRgbNorm);
-      float sigE_k = evalSpectralSigma(uSigmaAE, bandRgbNorm);
-      float sig3_k = evalSpectralSigma(uSigmaA3, bandRgbNorm);
-
-      float bFluo = 0.0;
+      vec3 bFluo = vec3(0.0);
       float bPath = 0.0;
-      float bRad = traceColoredSpectralBand(
-        oEntry, ILocal, nLocal, uIorSpec[k], sigO_k, sigE_k, sig3_k, bandRgbNorm, primaryPolMode, bFluo, bPath
+      vec3 bRad = traceColoredSpectralBand(
+        oEntry, ILocal, nLocal, uIorSpec[k], wBand, primaryPolMode, bFluo, bPath
       );
-      internalRad += bRad * wBand;
-      fluoRad += bFluo * wBand;
+      internalRad += bRad;
+      fluoRad += bFluo;
       pathSum += bPath;
     }
     avgPathMm = pathSum / float(NUM_SPECTRAL_BANDS);
@@ -2128,17 +2116,13 @@ void main() {
         float nO_k = uIorSpec[k];
         float nE_k = max(1.1, uIorSpecE[k]);
         float nEff = (nO_k * nE_k) / sqrt(nO_k * nO_k * sin2Theta0 + nE_k * nE_k * cosTheta0 * cosTheta0);
-        vec3 bNorm = wB / max(1e-4, wB.r + wB.g + wB.b);
-        float sigO_k = evalSpectralSigma(uSigmaA, bNorm);
-        float sigE_k = evalSpectralSigma(uSigmaAE, bNorm);
-        float sig3_k = evalSpectralSigma(uSigmaA3, bNorm);
-        float fE = 0.0;
+        vec3 fE = vec3(0.0);
         float pE = 0.0;
-        float rE = traceColoredSpectralBand(
-          oEntryE, ILocal, nLocal, nEff, sigO_k, sigE_k, sig3_k, bNorm, 2, fE, pE
+        vec3 rE = traceColoredSpectralBand(
+          oEntryE, ILocal, nLocal, nEff, wB, 2, fE, pE
         );
-        eRad += rE * wB;
-        eFluo += fE * wB;
+        eRad += rE;
+        eFluo += fE;
       }
       internalRad = 0.5 * (internalRad + eRad);
       fluoRad = 0.5 * (fluoRad + eFluo);
