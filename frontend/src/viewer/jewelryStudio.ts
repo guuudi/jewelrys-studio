@@ -414,7 +414,7 @@ export function renderEditorialPoster(opts: EditorialPosterOptions): string {
   ctx.textAlign = 'left';
   ctx.font = `600 ${fontPrimary}`;
   ctx.fillStyle = labelPrimary;
-  ctx.fillText('M E E T J E W E L R Y', padX, padTop + Math.round(28 * scale));
+  ctx.fillText('J E W E L R Y S   S T U D I O', padX, padTop + Math.round(28 * scale));
   ctx.font = `400 ${fontSub}`;
   ctx.fillStyle = labelSub;
   ctx.fillText(

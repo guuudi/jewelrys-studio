@@ -1,0 +1,1434 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark" />
+  <title>MeetJewelry · 轨道 B 戒托参数化 CAD 灰模调试工作台</title>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "/vendor/three/build/three.module.js",
+      "three/addons/": "/vendor/three/examples/jsm/"
+    }
+  }
+  </script>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg-0: #111419;
+      --bg-1: #181c23;
+      --bg-2: #202630;
+      --bg-3: #2a323f;
+      --border: #313a49;
+      --text-0: #edf1f7;
+      --text-1: #a9b4c4;
+      --text-2: #7b8698;
+      --accent: #4fa3ff;
+      --accent-soft: rgba(79, 163, 255, 0.16);
+      --ok: #38c97a;
+      --ok-soft: rgba(56, 201, 122, 0.16);
+      --warn: #f2b84b;
+      --warn-soft: rgba(242, 184, 75, 0.16);
+      --err: #f06565;
+      --err-soft: rgba(240, 101, 101, 0.16);
+      --main-badge: #c084fc;
+      --sand-badge: #38bdf8;
+      accent-color: var(--accent);
+      scrollbar-color: #465266 #151920;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg-0);
+      color: var(--text-0);
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+      font-size: 13px;
+      overflow: hidden;
+    }
+
+    .app-shell {
+      display: grid;
+      grid-template-rows: 46px 1fr;
+      grid-template-columns: 310px 1fr 340px;
+      height: 100vh;
+    }
+
+    /* Top Header */
+    .topbar {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 14px;
+      background: var(--bg-1);
+      border-bottom: 1px solid var(--border);
+      gap: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      letter-spacing: 0.2px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      border: 1px solid transparent;
+    }
+    .pill-sand { background: rgba(56, 189, 248, 0.14); color: var(--sand-badge); border-color: rgba(56, 189, 248, 0.35); }
+    .pill-main { background: rgba(192, 132, 252, 0.14); color: var(--main-badge); border-color: rgba(192, 132, 252, 0.35); }
+    .pill-ok { background: var(--ok-soft); color: var(--ok); border-color: rgba(56, 201, 122, 0.35); }
+    .pill-err { background: var(--err-soft); color: var(--err); border-color: rgba(240, 101, 101, 0.35); }
+    .pill-warn { background: var(--warn-soft); color: var(--warn); border-color: rgba(242, 184, 75, 0.35); }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* Panels */
+    .panel {
+      background: var(--bg-1);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .panel-left { border-right: 1px solid var(--border); }
+    .panel-right { border-left: 1px solid var(--border); }
+    .panel-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .card {
+      background: var(--bg-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .card-title {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      color: var(--text-1);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    /* Buttons & Inputs */
+    button {
+      font: inherit;
+      color: var(--text-0);
+      background: var(--bg-3);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      cursor: pointer;
+      transition: background 0.12s ease, border-color 0.12s ease;
+    }
+    button:hover:not(:disabled) {
+      background: #354052;
+      border-color: #4a576d;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    button.primary {
+      background: #1f6feb;
+      border-color: #388bfd;
+      color: #fff;
+      font-weight: 600;
+    }
+    button.primary:hover:not(:disabled) { background: #2c7cf2; }
+    button.success {
+      background: #1c7d4d;
+      border-color: #2ea869;
+      color: #fff;
+      font-weight: 600;
+    }
+    button.success:hover:not(:disabled) { background: #22925b; }
+    button.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: #cfe6ff;
+      font-weight: 600;
+    }
+    button.sm { padding: 4px 8px; font-size: 12px; }
+
+    select, input[type="number"] {
+      width: 100%;
+      background: var(--bg-0);
+      color: var(--text-0);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 5px 7px;
+      font: inherit;
+    }
+    input[type="range"] { width: 100%; }
+
+    .seg-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .field label {
+      font-size: 11px;
+      color: var(--text-1);
+      display: flex;
+      justify-content: space-between;
+    }
+
+    /* Preset List */
+    .preset-list {
+      max-height: 220px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding-right: 2px;
+    }
+    .preset-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      text-align: left;
+      padding: 6px 8px;
+      border-radius: 6px;
+      background: var(--bg-1);
+      border: 1px solid transparent;
+      gap: 6px;
+    }
+    .preset-item:hover { background: var(--bg-3); }
+    .preset-item.selected {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+    }
+    .preset-name {
+      font-weight: 600;
+      font-size: 12px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .preset-sub {
+      font-size: 11px;
+      color: var(--text-2);
+    }
+
+    /* Center 3D Viewport */
+    .viewport-wrap {
+      position: relative;
+      background: radial-gradient(circle at 50% 42%, #2b313c 0%, #191d24 72%, #13161c 100%);
+      overflow: hidden;
+    }
+    #gl-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .vp-toolbar-top {
+      position: absolute;
+      top: 10px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      pointer-events: none;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .vp-group {
+      pointer-events: auto;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      background: rgba(20, 24, 31, 0.86);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 5px 7px;
+    }
+    .vp-hud {
+      position: absolute;
+      top: 56px;
+      left: 12px;
+      pointer-events: none;
+      background: rgba(20, 24, 31, 0.80);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 11px;
+      color: var(--text-1);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 210px;
+    }
+    .vp-hud strong { color: var(--text-0); }
+    .vp-toolbar-bottom {
+      position: absolute;
+      bottom: 12px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      pointer-events: none;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .clip-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .clip-box input[type="range"] { width: 120px; }
+
+    .loading-veil {
+      position: absolute;
+      inset: 0;
+      background: rgba(14, 17, 22, 0.65);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      font-weight: 600;
+      font-size: 14px;
+      z-index: 20;
+    }
+    .loading-veil.show { display: flex; }
+
+    /* QA Checklist */
+    .qa-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .qa-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 5px 8px;
+      border-radius: 6px;
+      background: var(--bg-1);
+      border-left: 3px solid var(--ok);
+      font-size: 12px;
+      gap: 6px;
+    }
+    .qa-row.fail { border-left-color: var(--err); background: rgba(240, 101, 101, 0.08); }
+    .qa-val { color: var(--text-1); font-family: Consolas, monospace; font-size: 11px; text-align: right; }
+
+    .issue-box {
+      background: var(--err-soft);
+      border: 1px solid rgba(240, 101, 101, 0.35);
+      border-radius: 6px;
+      padding: 7px 9px;
+      font-size: 11px;
+      color: #ffd3d3;
+      line-height: 1.5;
+    }
+    .warn-box {
+      background: var(--warn-soft);
+      border: 1px solid rgba(242, 184, 75, 0.35);
+      border-radius: 6px;
+      padding: 7px 9px;
+      font-size: 11px;
+      color: #ffe7b3;
+      line-height: 1.5;
+    }
+
+    .kv-grid {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 4px 10px;
+      font-size: 12px;
+    }
+    .kv-grid .k { color: var(--text-1); }
+    .kv-grid .v { font-family: Consolas, monospace; color: var(--text-0); }
+
+    .diff-file-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: Consolas, monospace;
+      font-size: 11px;
+      padding: 4px 6px;
+      border-radius: 4px;
+      background: var(--bg-1);
+    }
+    .diff-pre {
+      background: var(--bg-0);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px;
+      font-family: Consolas, monospace;
+      font-size: 11px;
+      max-height: 280px;
+      overflow: auto;
+      white-space: pre;
+      color: var(--text-1);
+    }
+
+    /* Native Modal Dialogs (Modern Web Guidance) */
+    dialog:modal {
+      overscroll-behavior: contain;
+      background: var(--bg-1);
+      color: var(--text-0);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      max-width: 720px;
+      width: min(92vw, 720px);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    }
+    dialog::backdrop {
+      background: rgba(6, 9, 14, 0.72);
+      overflow: hidden;
+      overscroll-behavior: contain;
+    }
+    dialog h1 {
+      margin: 0 0 10px 0;
+      font-size: 16px;
+    }
+    .dialog-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 14px;
+    }
+    .clay-img {
+      width: 100%;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      display: block;
+    }
+    .toast {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #1d2633;
+      border: 1px solid var(--accent);
+      color: var(--text-0);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 12px;
+      z-index: 999;
+      display: none;
+    }
+    .toast.show { display: block; }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Topbar -->
+    <header class="topbar">
+      <div class="brand">
+        <span>MeetJewelry · 轨道 B 戒托灰模调试工作台</span>
+        <span class="pill pill-sand">PORT 8775 · 隔离沙盒</span>
+        <span id="active-source-pill" class="pill pill-sand">当前视角: 沙盒 (Sandbox)</span>
+      </div>
+      <div class="top-actions">
+        <button id="btn-ab-toggle" class="sm" title="同一视角瞬间切换主工作台与沙盒模型">A/B 切换对比 (主/沙盒)</button>
+        <button id="btn-render-clay" class="sm" title="调用本地 Blender 离线渲染 2x2 工业灰模四视图">Blender 灰模四视图</button>
+        <button id="btn-open-sync" class="sm success">确认并同步至主工作台</button>
+      </div>
+    </header>
+
+    <!-- Left Panel: Presets + Parameters -->
+    <aside class="panel panel-left">
+      <div class="panel-scroll">
+        <div class="card">
+          <div class="card-title">
+            <span>1. 数据源与主工作台调用</span>
+          </div>
+          <div class="seg-row">
+            <button id="btn-src-main" class="sm">主工作台基线 (Main)</button>
+            <button id="btn-src-sandbox" class="sm active">轨道 B 沙盒 (Sandbox)</button>
+          </div>
+          <div class="seg-row">
+            <button id="btn-build-sandbox" class="primary sm">热重载并构建沙盒</button>
+            <button id="btn-load-main" class="sm">拉取主工作台模型</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>2. 预设款选择 (24 款)</span>
+            <select id="cat-filter" style="width:auto; padding:2px 6px; font-size:11px;">
+              <option value="all">全部类别</option>
+              <option value="three_five_stone" selected>三石与五石 (6)</option>
+              <option value="halo">单双层围镶 (10)</option>
+              <option value="solitaire">经典单钻 (4)</option>
+              <option value="band_pave">弧形与排钻 (4)</option>
+            </select>
+          </div>
+          <div id="preset-list" class="preset-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>3. 戒托结构实时调试参数 (仅沙盒)</span>
+            <button id="btn-reset-params" class="sm" style="padding:2px 6px; font-size:11px;">重置预设</button>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="p-basket-style">底托风格</label>
+              <select id="p-basket-style">
+                <option value="shared_wire">shared_wire 共爪丝</option>
+                <option value="petal_wire">petal_wire 花瓣丝</option>
+                <option value="cross_wire">cross_wire 交叉丝</option>
+                <option value="arch_window">arch_window 拱窗</option>
+                <option value="petal_side">petal_side 花瓣侧托</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="p-shoulder-style">戒肩架构</label>
+              <select id="p-shoulder-style">
+                <option value="cathedral">cathedral 教堂肩</option>
+                <option value="direct">direct 直连肩</option>
+                <option value="split">split 分叉肩</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="p-shank-profile">戒臂截面</label>
+              <select id="p-shank-profile">
+                <option value="flat">flat 平壁</option>
+                <option value="comfort">comfort 舒适圆弧</option>
+                <option value="knife">knife 刀锋</option>
+                <option value="domed">domed 饱满弧面</option>
+                <option value="flat_rim">flat_rim 平边框</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="p-prong-style">主石爪型</label>
+              <select id="p-prong-style">
+                <option value="claw">claw 鹰爪</option>
+                <option value="v_prong">v_prong V形护角爪</option>
+                <option value="round">round 圆爪</option>
+                <option value="bezel">bezel 包边</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="p-gallery-drop">底托落差 (mm)</label>
+              <input id="p-gallery-drop" type="number" step="0.1" min="1.2" max="4.5" />
+            </div>
+            <div class="field">
+              <label for="p-curve-factor">花丝曲率 (0-1)</label>
+              <input id="p-curve-factor" type="number" step="0.05" min="0" max="1" />
+            </div>
+            <div class="field">
+              <label for="p-prong-dia">主爪径 (mm)</label>
+              <input id="p-prong-dia" type="number" step="0.02" min="0.55" max="1.6" />
+            </div>
+            <div class="field">
+              <label for="p-elev">主石托高 (mm)</label>
+              <input id="p-elev" type="number" step="0.1" min="2.0" max="7.5" />
+            </div>
+            <div class="field">
+              <label for="p-sh-thick">肩厚 (mm)</label>
+              <input id="p-sh-thick" type="number" step="0.05" min="1.3" max="3.2" />
+            </div>
+            <div class="field">
+              <label for="p-bot-thick">底厚 (mm)</label>
+              <input id="p-bot-thick" type="number" step="0.05" min="1.15" max="2.8" />
+            </div>
+          </div>
+          <button id="btn-apply-params" class="primary sm">应用参数并在沙盒重算</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Center 3D Gray-Clay Inspection Stage -->
+    <main class="viewport-wrap">
+      <canvas id="gl-canvas"></canvas>
+
+      <div class="vp-toolbar-top">
+        <div class="vp-group">
+          <button class="sm cam-btn" data-cam="front">正视 XZ</button>
+          <button class="sm cam-btn" data-cam="side">侧视 YZ</button>
+          <button class="sm cam-btn" data-cam="top">俯视 XY</button>
+          <button class="sm cam-btn" data-cam="underside">底部透光窗</button>
+          <button class="sm cam-btn active" data-cam="macro45">斜45°局部特写</button>
+          <button class="sm cam-btn" data-cam="iso">3/4 轴测</button>
+        </div>
+        <div class="vp-group">
+          <button id="btn-mode-finished" class="sm active">成品态</button>
+          <button id="btn-mode-casting" class="sm">倒模态 (立爪+吃口)</button>
+        </div>
+      </div>
+
+      <div id="vp-hud" class="vp-hud">
+        <div><strong>模型：</strong><span id="hud-name">-</span></div>
+        <div><strong>来源：</strong><span id="hud-src">-</span></div>
+        <div><strong>金重 / 蜡重：</strong><span id="hud-weight">-</span></div>
+        <div><strong>外包络：</strong><span id="hud-bbox">-</span></div>
+        <div id="hud-delta" style="display:none; color:#7dd3fc;"></div>
+      </div>
+
+      <div class="vp-toolbar-bottom">
+        <div class="vp-group">
+          <button class="sm shade-btn active" data-shade="clay">工业灰模</button>
+          <button class="sm shade-btn" data-shade="clay_wire">灰模+线框</button>
+          <button class="sm shade-btn" data-shade="normal">法线检视</button>
+          <button class="sm shade-btn" data-shade="metal">金属质感</button>
+          <span style="color:var(--border);">|</span>
+          <button class="sm gem-btn active" data-gems="ghost">半透参考石</button>
+          <button class="sm gem-btn" data-gems="hidden">纯灰模空托</button>
+          <button class="sm gem-btn" data-gems="solid">实心参考石</button>
+        </div>
+
+        <div class="vp-group clip-box">
+          <label for="clip-axis">剖切:</label>
+          <select id="clip-axis" style="width:76px; padding:3px 5px; font-size:11px;">
+            <option value="none">关闭</option>
+            <option value="x">切 X (左右)</option>
+            <option value="y">切 Y (前后)</option>
+            <option value="z">切 Z (高度)</option>
+          </select>
+          <input id="clip-slider" type="range" min="-15" max="15" step="0.1" value="0" disabled />
+          <span id="clip-val" style="font-family:Consolas,monospace; min-width:44px;">0.0mm</span>
+          <label style="display:inline-flex; align-items:center; gap:4px; cursor:pointer;">
+            <input id="chk-helpers" type="checkbox" checked />
+            <span>基准圆</span>
+          </label>
+        </div>
+      </div>
+
+      <div id="loading-veil" class="loading-veil">正在运行 CAD 内核构建与模检...</div>
+    </main>
+
+    <!-- Right Panel: QA Audit + Sync -->
+    <aside class="panel panel-right">
+      <div class="panel-scroll">
+        <div class="card">
+          <div class="card-title">
+            <span>模检 QA 面板 (mesh_audit.py)</span>
+            <span id="qa-badge" class="pill pill-warn">待检</span>
+          </div>
+          <div id="qa-issues" class="issue-box" style="display:none;"></div>
+          <div id="qa-warnings" class="warn-box" style="display:none;"></div>
+          <div id="qa-list" class="qa-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>高度链与关键尺寸 (mm)</span></div>
+          <div id="elev-grid" class="kv-grid"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>沙盒 ↔ 主工作台同步状态</span>
+            <span id="sync-count-pill" class="pill pill-sand">0 改动</span>
+          </div>
+          <div id="sync-files-list" style="display:flex; flex-direction:column; gap:4px;"></div>
+          <div class="seg-row" style="margin-top:4px;">
+            <button id="btn-pull-main" class="sm">拉取主工作台契约</button>
+            <button id="btn-view-diff" class="sm">查看代码 Diff</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Native Modal: Sync Confirmation -->
+  <dialog id="sync-dialog" aria-labelledby="sync-dialog-title">
+    <h1 id="sync-dialog-title">确认同步轨道 B 已验收成果至主工作台</h1>
+    <p style="margin:0 0 8px 0; color:var(--text-1); line-height:1.5;">
+      仅同步白名单内的轨道 B 独占文件（<code>gems.py / layout_solver.py / ring_builder.py / mesh_audit.py / presets.py / drawing_export.py</code>），严禁触碰 <code>schema.py / materials.py / server.py / frontend/*</code>，同步前将自动生成带时间戳备份。
+    </p>
+    <div id="sync-dialog-summary" class="diff-pre" style="margin-bottom:10px;"></div>
+    <div class="field" style="margin-bottom:8px;">
+      <label for="sync-mode-select">同步范围</label>
+      <select id="sync-mode-select">
+        <option value="code">仅同步沙盒改动 CAD 代码 → backend/cad/</option>
+        <option value="preset">仅同步当前已验收单款模型 → output/presets_v3/</option>
+        <option value="both">同时同步 CAD 代码 + 当前已验收单款模型</option>
+      </select>
+    </div>
+    <form method="dialog" class="dialog-actions">
+      <button value="cancel" autofocus>取消</button>
+      <button value="confirm" class="success">确认同步至主工作台</button>
+    </form>
+  </dialog>
+
+  <!-- Native Modal: Diff Preview -->
+  <dialog id="diff-dialog" aria-labelledby="diff-dialog-title">
+    <h1 id="diff-dialog-title">沙盒 vs 主工作台 CAD 代码差异</h1>
+    <div id="diff-dialog-body" class="diff-pre" style="max-height:60vh;"></div>
+    <form method="dialog" class="dialog-actions">
+      <button value="close" autofocus>关闭</button>
+    </form>
+  </dialog>
+
+  <!-- Native Modal: Blender Clay 4-View Sheet -->
+  <dialog id="clay-dialog" aria-labelledby="clay-dialog-title" style="max-width:960px; width:min(94vw, 960px);">
+    <h1 id="clay-dialog-title">Blender 工业灰模四视图工程验收</h1>
+    <img id="clay-sheet-img" class="clay-img" alt="Blender 工业灰模四视图" />
+    <form method="dialog" class="dialog-actions">
+      <button value="close" autofocus>关闭</button>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+    const state = {
+      presets: [],
+      presetId: 'emerald_baguette_three_stone',
+      source: 'sandbox', // 'main' | 'sandbox'
+      viewMode: 'finished', // 'finished' | 'casting'
+      shadeMode: 'clay', // 'clay' | 'clay_wire' | 'normal' | 'metal'
+      gemMode: 'ghost', // 'ghost' | 'hidden' | 'solid'
+      camPreset: 'macro45',
+      clipAxis: 'none',
+      clipVal: 0.0,
+      cache: { main: {}, sandbox: {} },
+      syncStatus: null,
+      specOverride: null,
+    };
+
+    // ---- Three.js Industrial Gray-Clay Viewport ----
+    const canvas = document.getElementById('gl-canvas');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.localClippingEnabled = true;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(34, 1, 0.2, 400);
+    const controls = new OrbitControls(camera, canvas);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.minDistance = 6;
+    controls.maxDistance = 120;
+
+    // Neutral 3-point CAD studio lighting + PMREM softbox environment (crisp gray clay & realistic metal)
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(0x3a4250);
+    const softbox1 = new THREE.Mesh(
+      new THREE.PlaneGeometry(24, 24),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide })
+    );
+    softbox1.position.set(14, 18, 16);
+    softbox1.lookAt(0, 0, 0);
+    envScene.add(softbox1);
+    const softbox2 = new THREE.Mesh(
+      new THREE.PlaneGeometry(26, 20),
+      new THREE.MeshBasicMaterial({ color: 0xcbd8ec, side: THREE.DoubleSide })
+    );
+    softbox2.position.set(-18, 10, 12);
+    softbox2.lookAt(0, 0, 0);
+    envScene.add(softbox2);
+    const softbox3 = new THREE.Mesh(
+      new THREE.PlaneGeometry(22, 16),
+      new THREE.MeshBasicMaterial({ color: 0x9aa6ba, side: THREE.DoubleSide })
+    );
+    softbox3.position.set(0, -18, 8);
+    softbox3.lookAt(0, 0, 0);
+    envScene.add(softbox3);
+    scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+    pmrem.dispose();
+
+    const hemiLight = new THREE.HemisphereLight(0xf6f9ff, 0x454e5e, 1.35);
+    scene.add(hemiLight);
+
+    const keyLight = new THREE.DirectionalLight(0xfffdf8, 1.65);
+    keyLight.position.set(22, 32, 26);
+    scene.add(keyLight);
+
+    const fillLight = new THREE.DirectionalLight(0xdcebff, 0.95);
+    fillLight.position.set(-28, 16, 18);
+    scene.add(fillLight);
+
+    const rimLight = new THREE.DirectionalLight(0xffffff, 1.05);
+    rimLight.position.set(-6, 22, -30);
+    scene.add(rimLight);
+
+    const underLight = new THREE.DirectionalLight(0xf2f6fc, 0.78);
+    underLight.position.set(4, -26, 12);
+    scene.add(underLight);
+
+    // Reference helpers (finger bore circle + millimeter grid)
+    const helperGroup = new THREE.Group();
+    scene.add(helperGroup);
+    let boreRingMesh = null;
+
+    function updateHelpers(innerDiaMm) {
+      while (helperGroup.children.length) helperGroup.remove(helperGroup.children[0]);
+      const r = (innerDiaMm || 16.84) * 0.5;
+      const pts = [];
+      for (let i = 0; i <= 96; i++) {
+        const a = (i / 96) * Math.PI * 2;
+        pts.push(new THREE.Vector3(Math.cos(a) * r, Math.sin(a) * r, 0));
+      }
+      const boreGeo = new THREE.BufferGeometry().setFromPoints(pts);
+      boreRingMesh = new THREE.Line(boreGeo, new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45 }));
+      helperGroup.add(boreRingMesh);
+
+      const axes = new THREE.AxesHelper(6);
+      axes.position.set(0, 0, 0);
+      helperGroup.add(axes);
+      helperGroup.visible = document.getElementById('chk-helpers').checked;
+    }
+
+    const clipPlane = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0);
+    const activeClips = [];
+
+    const ringRoot = new THREE.Group();
+    // Map CAD right-handed Z-up (+Z head, Y finger axis) -> Three.js Y-up (+Y head, -Z finger axis)
+    ringRoot.rotation.x = -Math.PI / 2;
+    scene.add(ringRoot);
+
+    const loader = new GLTFLoader();
+    let currentWireframes = [];
+
+    function makeMaterials() {
+      const clippingPlanes = activeClips;
+      return {
+        clayMetal: new THREE.MeshStandardMaterial({
+          color: 0xc7cdd6,
+          roughness: 0.52,
+          metalness: 0.04,
+          envMapIntensity: 0.45,
+          side: THREE.DoubleSide,
+          clippingPlanes,
+        }),
+        metalReal: new THREE.MeshStandardMaterial({
+          color: 0xe3e7ee,
+          roughness: 0.18,
+          metalness: 0.90,
+          envMapIntensity: 1.25,
+          side: THREE.DoubleSide,
+          clippingPlanes,
+        }),
+        normalMat: new THREE.MeshNormalMaterial({
+          side: THREE.DoubleSide,
+          clippingPlanes,
+        }),
+        gemMainGhost: new THREE.MeshPhysicalMaterial({
+          color: 0x2ca574,
+          roughness: 0.14,
+          metalness: 0.02,
+          transparent: true,
+          opacity: 0.48,
+          depthWrite: false,
+          flatShading: true,
+          clippingPlanes,
+        }),
+        gemSideGhost: new THREE.MeshPhysicalMaterial({
+          color: 0x9ec5ff,
+          roughness: 0.14,
+          metalness: 0.02,
+          transparent: true,
+          opacity: 0.42,
+          depthWrite: false,
+          flatShading: true,
+          clippingPlanes,
+        }),
+        gemMainSolid: new THREE.MeshStandardMaterial({
+          color: 0x2c8a64,
+          roughness: 0.22,
+          metalness: 0.08,
+          flatShading: true,
+          clippingPlanes,
+        }),
+        gemSideSolid: new THREE.MeshStandardMaterial({
+          color: 0xcbd5e1,
+          roughness: 0.20,
+          metalness: 0.08,
+          flatShading: true,
+          clippingPlanes,
+        }),
+      };
+    }
+
+    function applyShadingToLoadedModel() {
+      const mats = makeMaterials();
+      // Remove previous wireframe overlays
+      for (const wf of currentWireframes) {
+        if (wf.parent) wf.parent.remove(wf);
+        wf.geometry.dispose();
+        wf.material.dispose();
+      }
+      currentWireframes = [];
+
+      ringRoot.traverse((obj) => {
+        if (!obj.isMesh) return;
+        const n = (obj.name || '').toLowerCase();
+        const isGem = n.startsWith('gems_');
+
+        // Ensure valid vertex normals (trimesh GLB exports may omit NORMAL buffer on smooth metal)
+        if (obj.geometry && (!obj.geometry.attributes.normal || !isGem)) {
+          obj.geometry.computeVertexNormals();
+        }
+
+        if (isGem) {
+          obj.visible = state.gemMode !== 'hidden';
+          const isMain = n.includes('gems_main');
+          if (state.gemMode === 'ghost') {
+            obj.material = isMain ? mats.gemMainGhost : mats.gemSideGhost;
+          } else {
+            obj.material = isMain ? mats.gemMainSolid : mats.gemSideSolid;
+          }
+          return;
+        }
+
+        obj.visible = true;
+        if (state.shadeMode === 'normal') {
+          obj.material = mats.normalMat;
+        } else if (state.shadeMode === 'metal') {
+          obj.material = mats.metalReal;
+        } else {
+          obj.material = mats.clayMetal;
+        }
+
+        if (state.shadeMode === 'clay_wire') {
+          const edges = new THREE.EdgesGeometry(obj.geometry, 26);
+          const line = new THREE.LineSegments(
+            edges,
+            new THREE.LineBasicMaterial({
+              color: 0x1e293b,
+              transparent: true,
+              opacity: 0.45,
+              clippingPlanes: activeClips,
+            })
+          );
+          obj.add(line);
+          currentWireframes.push(line);
+        }
+      });
+    }
+
+    function setCameraView(preset) {
+      state.camPreset = preset;
+      document.querySelectorAll('.cam-btn').forEach((b) => b.classList.toggle('active', b.dataset.cam === preset));
+      const d = 40;
+      if (preset === 'front') {
+        camera.position.set(0, 1.2, d);
+        controls.target.set(0, 1.2, 0);
+      } else if (preset === 'side') {
+        camera.position.set(d, 1.2, 0);
+        controls.target.set(0, 1.2, 0);
+      } else if (preset === 'top') {
+        camera.position.set(0, d + 6, 0.01);
+        controls.target.set(0, 10.5, 0);
+      } else if (preset === 'underside') {
+        camera.position.set(13, -7.5, 19);
+        controls.target.set(0, 9.6, 0);
+      } else if (preset === 'macro45') {
+        camera.position.set(17.5, 18.0, 19.0);
+        controls.target.set(1.2, 9.8, 0);
+      } else {
+        camera.position.set(22, 18, 28);
+        controls.target.set(0, 2.0, 0);
+      }
+      controls.update();
+    }
+
+    function updateClipping() {
+      activeClips.length = 0;
+      const slider = document.getElementById('clip-slider');
+      const valLbl = document.getElementById('clip-val');
+      if (state.clipAxis === 'none') {
+        slider.disabled = true;
+        valLbl.textContent = '关';
+      } else {
+        slider.disabled = false;
+        const v = Number(slider.value);
+        state.clipVal = v;
+        valLbl.textContent = `${v.toFixed(1)}mm`;
+        // Map CAD X/Y/Z into Three world coords (Three X = CAD X, Three Y = CAD Z, Three Z = -CAD Y)
+        if (state.clipAxis === 'x') clipPlane.set(new THREE.Vector3(-1, 0, 0), v);
+        if (state.clipAxis === 'y') clipPlane.set(new THREE.Vector3(0, 0, 1), v);
+        if (state.clipAxis === 'z') clipPlane.set(new THREE.Vector3(0, -1, 0), v);
+        activeClips.push(clipPlane);
+      }
+      applyShadingToLoadedModel();
+    }
+
+    function loadGlb(url) {
+      return new Promise((resolve, reject) => {
+        loader.load(
+          url,
+          (gltf) => {
+            while (ringRoot.children.length) ringRoot.remove(ringRoot.children[0]);
+            ringRoot.add(gltf.scene);
+            applyShadingToLoadedModel();
+            resolve();
+          },
+          undefined,
+          reject
+        );
+      });
+    }
+
+    function resize() {
+      const wrap = canvas.parentElement;
+      const w = wrap.clientWidth;
+      const h = wrap.clientHeight;
+      renderer.setSize(w, h, false);
+      camera.aspect = w / Math.max(1, h);
+      camera.updateProjectionMatrix();
+    }
+    window.addEventListener('resize', resize);
+    resize();
+    setCameraView('macro45');
+
+    (function animate() {
+      requestAnimationFrame(animate);
+      controls.update();
+      renderer.render(scene, camera);
+    })();
+
+    // ---- UI Logic & API Binding ----
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
+    }
+
+    function setLoading(flag, text) {
+      const veil = document.getElementById('loading-veil');
+      veil.textContent = text || '正在运行 CAD 内核构建与模检...';
+      veil.classList.toggle('show', flag);
+    }
+
+    function populateParamForm(spec) {
+      if (!spec) return;
+      document.getElementById('p-basket-style').value = spec.basket?.style || 'shared_wire';
+      document.getElementById('p-shoulder-style').value = spec.shank?.shoulder_style || 'cathedral';
+      document.getElementById('p-shank-profile').value = spec.shank?.profile || 'flat';
+      document.getElementById('p-prong-style').value = spec.main_stone?.prong_style || 'claw';
+      document.getElementById('p-gallery-drop').value = spec.basket?.gallery_drop_mm ?? 2.5;
+      document.getElementById('p-curve-factor').value = spec.basket?.curve_factor ?? 0.4;
+      document.getElementById('p-prong-dia').value = spec.main_stone?.prong_diameter_mm ?? 0.96;
+      document.getElementById('p-elev').value = spec.main_stone?.elevation_mm ?? 4.0;
+      document.getElementById('p-sh-thick').value = spec.shank?.shoulder_thickness_mm ?? 1.95;
+      document.getElementById('p-bot-thick').value = spec.shank?.bottom_thickness_mm ?? 1.60;
+    }
+
+    function collectSpecOverride() {
+      return {
+        basket: {
+          style: document.getElementById('p-basket-style').value,
+          gallery_drop_mm: Number(document.getElementById('p-gallery-drop').value),
+          curve_factor: Number(document.getElementById('p-curve-factor').value),
+        },
+        shank: {
+          shoulder_style: document.getElementById('p-shoulder-style').value,
+          profile: document.getElementById('p-shank-profile').value,
+          shoulder_thickness_mm: Number(document.getElementById('p-sh-thick').value),
+          bottom_thickness_mm: Number(document.getElementById('p-bot-thick').value),
+        },
+        main_stone: {
+          prong_style: document.getElementById('p-prong-style').value,
+          prong_diameter_mm: Number(document.getElementById('p-prong-dia').value),
+          elevation_mm: Number(document.getElementById('p-elev').value),
+        },
+      };
+    }
+
+    function renderPresets() {
+      const filter = document.getElementById('cat-filter').value;
+      const box = document.getElementById('preset-list');
+      box.innerHTML = '';
+      const filtered = state.presets.filter((p) => filter === 'all' || p.category === filter);
+      for (const p of filtered) {
+        const btn = document.createElement('button');
+        btn.className = 'preset-item' + (p.preset_id === state.presetId ? ' selected' : '');
+        const badge = p.sandbox_passed === true
+          ? '<span class="pill pill-ok">PASS</span>'
+          : (p.sandbox_passed === false ? '<span class="pill pill-err">FAIL</span>' : '<span class="pill pill-sand">待测</span>');
+        btn.innerHTML = `
+          <div style="min-width:0; flex:1;">
+            <div class="preset-name">${p.name_zh}</div>
+            <div class="preset-sub">${p.preset_id} · ${p.cluster_count}石 · ${p.shoulder_style}</div>
+          </div>
+          ${badge}
+        `;
+        btn.addEventListener('click', () => {
+          state.presetId = p.preset_id;
+          state.specOverride = null;
+          renderPresets();
+          buildAndShow(state.source);
+        });
+        box.appendChild(btn);
+      }
+    }
+
+    function renderAuditAndMetrics(data) {
+      const m = data.metrics || {};
+      const a = data.audit || {};
+
+      document.getElementById('hud-name').textContent = `${data.spec?.name_zh || data.preset_id} (${data.preset_id})`;
+      document.getElementById('hud-src').textContent = data.source === 'main'
+        ? (data.from_main_cache ? '主工作台基线 (既有缓存)' : '主工作台内核实时构建')
+        : `轨道 B 沙盒热构建 (${data.build_time_s}s)`;
+      document.getElementById('hud-weight').textContent = `${m.metal_weight_g ?? '-'} g / 蜡 ${m.wax_weight_g ?? '-'} g (${m.total_stone_count ?? 0}石 · ${m.total_carat ?? 0}ct)`;
+      const bb = m.overall_bbox_mm || [0, 0, 0];
+      document.getElementById('hud-bbox').textContent = `${bb[0]} × ${bb[1]} × ${bb[2]} mm`;
+
+      const pill = document.getElementById('active-source-pill');
+      pill.textContent = data.source === 'main' ? '当前视角: 主工作台基线 (Main)' : '当前视角: 轨道 B 沙盒 (Sandbox)';
+      pill.className = 'pill ' + (data.source === 'main' ? 'pill-main' : 'pill-sand');
+      document.getElementById('btn-src-main').classList.toggle('active', data.source === 'main');
+      document.getElementById('btn-src-sandbox').classList.toggle('active', data.source === 'sandbox');
+
+      // Show Main vs Sandbox delta if both cached
+      const mainD = state.cache.main[state.presetId];
+      const sandD = state.cache.sandbox[state.presetId];
+      const deltaEl = document.getElementById('hud-delta');
+      if (mainD && sandD) {
+        const dw = (Number(sandD.metrics?.metal_weight_g || 0) - Number(mainD.metrics?.metal_weight_g || 0)).toFixed(2);
+        const sign = Number(dw) >= 0 ? '+' : '';
+        deltaEl.style.display = 'block';
+        deltaEl.textContent = `对比 Δ金重(沙盒-主): ${sign}${dw}g | 主QA:${mainD.audit?.passed ? 'PASS' : 'FAIL'} → 沙盒QA:${sandD.audit?.passed ? 'PASS' : 'FAIL'}`;
+      } else {
+        deltaEl.style.display = 'none';
+      }
+
+      // QA Panel
+      const checks = a.checks || [];
+      const passCnt = checks.filter((c) => c.passed).length;
+      const qaBadge = document.getElementById('qa-badge');
+      qaBadge.textContent = a.passed ? `PASS ${passCnt}/${checks.length}` : `FAIL ${passCnt}/${checks.length}`;
+      qaBadge.className = 'pill ' + (a.passed ? 'pill-ok' : 'pill-err');
+
+      const qaList = document.getElementById('qa-list');
+      qaList.innerHTML = '';
+      for (const c of checks) {
+        const row = document.createElement('div');
+        row.className = 'qa-row' + (c.passed ? '' : ' fail');
+        row.innerHTML = `
+          <span>${c.passed ? '✓' : '✕'} ${c.label_zh}</span>
+          <span class="qa-val">${c.value} <span style="color:var(--text-2);">(${c.target})</span></span>
+        `;
+        qaList.appendChild(row);
+      }
+
+      const issuesEl = document.getElementById('qa-issues');
+      const gIssues = a.gallery_issues || [];
+      if (gIssues.length) {
+        issuesEl.style.display = 'block';
+        issuesEl.innerHTML = '<strong>结构完整性告警：</strong><br/>' + gIssues.map((s) => `• ${s}`).join('<br/>');
+      } else {
+        issuesEl.style.display = 'none';
+      }
+
+      const warnEl = document.getElementById('qa-warnings');
+      const warns = (data.warnings || []).filter((w) => !w.startsWith('结构告警:'));
+      if (warns.length) {
+        warnEl.style.display = 'block';
+        warnEl.innerHTML = '<strong>工程提示：</strong><br/>' + warns.map((w) => `• ${w}`).join('<br/>');
+      } else {
+        warnEl.style.display = 'none';
+      }
+
+      // Elevation grid
+      const elev = m.elevation_levels_mm || {};
+      const elevEl = document.getElementById('elev-grid');
+      elevEl.innerHTML = '';
+      const labels = [
+        ['主石台面高度', elev.main_table],
+        ['金属托缘高度', elev.metal_rim],
+        ['底尖距内圈净空', a.min_culet_clearance_mm ?? elev.culet_offset],
+        ['总头宽 (X)', elev.total_width_mm],
+        ['总高 (Z)', elev.total_height_mm],
+        ['戒肩厚度', elev.shank_thickness_side_mm],
+        ['三角面数', m.casting_triangle_count],
+      ];
+      for (const [k, v] of labels) {
+        if (v === undefined) continue;
+        elevEl.innerHTML += `<div class="k">${k}</div><div class="v">${v}</div>`;
+      }
+
+      updateHelpers(m.inner_diameter_mm || 16.84);
+      populateParamForm(data.spec);
+    }
+
+    function renderSyncStatus(sync) {
+      state.syncStatus = sync;
+      const pill = document.getElementById('sync-count-pill');
+      pill.textContent = `${sync.modified_count} 文件改动`;
+      pill.className = 'pill ' + (sync.modified_count > 0 ? 'pill-warn' : 'pill-ok');
+
+      const box = document.getElementById('sync-files-list');
+      box.innerHTML = '';
+      for (const f of sync.files || []) {
+        const row = document.createElement('div');
+        row.className = 'diff-file-row';
+        row.innerHTML = `
+          <span>${f.file}</span>
+          <span style="color:${f.changed ? 'var(--warn)' : 'var(--text-2)'};">
+            ${f.changed ? `+${f.lines_added} / -${f.lines_removed}` : '一致'}
+          </span>
+        `;
+        box.appendChild(row);
+      }
+    }
+
+    async function refreshPresetsAndSync() {
+      const res = await fetch('/api/presets');
+      const data = await res.json();
+      state.presets = data.presets || [];
+      renderPresets();
+      if (data.sync) renderSyncStatus(data.sync);
+    }
+
+    async function buildAndShow(source, opts = {}) {
+      state.source = source;
+      setLoading(true, source === 'main' ? '正在加载主工作台基线模型...' : '正在热重载沙盒并运行模检...');
+      try {
+        const res = await fetch('/api/build', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            preset_id: state.presetId,
+            source,
+            spec_override: source === 'sandbox' ? state.specOverride : null,
+            force_rebuild: true,
+            use_existing_main_cache: Boolean(opts.useCache && source === 'main'),
+          }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.detail || `HTTP ${res.status}`);
+        }
+        const data = await res.json();
+        state.cache[source][state.presetId] = data;
+        const glbUrl = state.viewMode === 'casting' ? data.urls.casting_glb : data.urls.finished_glb;
+        if (glbUrl) await loadGlb(glbUrl);
+        renderAuditAndMetrics(data);
+        await refreshPresetsAndSync();
+      } catch (e) {
+        showToast(`构建失败: ${e.message}`);
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    async function showCachedOrBuild(source) {
+      const cached = state.cache[source][state.presetId];
+      if (cached) {
+        state.source = source;
+        const glbUrl = state.viewMode === 'casting' ? cached.urls.casting_glb : cached.urls.finished_glb;
+        if (glbUrl) await loadGlb(glbUrl);
+        renderAuditAndMetrics(cached);
+      } else {
+        await buildAndShow(source, { useCache: source === 'main' });
+      }
+    }
+
+    // ---- Event Bindings ----
+    document.getElementById('cat-filter').addEventListener('change', renderPresets);
+    document.getElementById('btn-src-main').addEventListener('click', () => showCachedOrBuild('main'));
+    document.getElementById('btn-src-sandbox').addEventListener('click', () => showCachedOrBuild('sandbox'));
+    document.getElementById('btn-build-sandbox').addEventListener('click', () => buildAndShow('sandbox'));
+    document.getElementById('btn-load-main').addEventListener('click', () => buildAndShow('main', { useCache: true }));
+    document.getElementById('btn-ab-toggle').addEventListener('click', () => {
+      const next = state.source === 'sandbox' ? 'main' : 'sandbox';
+      showCachedOrBuild(next);
+    });
+
+    document.getElementById('btn-apply-params').addEventListener('click', () => {
+      state.specOverride = collectSpecOverride();
+      buildAndShow('sandbox');
+    });
+    document.getElementById('btn-reset-params').addEventListener('click', () => {
+      state.specOverride = null;
+      buildAndShow('sandbox');
+    });
+
+    document.querySelectorAll('.cam-btn').forEach((btn) => {
+      btn.addEventListener('click', () => setCameraView(btn.dataset.cam));
+    });
+    document.querySelectorAll('.shade-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.shadeMode = btn.dataset.shade;
+        document.querySelectorAll('.shade-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        applyShadingToLoadedModel();
+      });
+    });
+    document.querySelectorAll('.gem-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.gemMode = btn.dataset.gems;
+        document.querySelectorAll('.gem-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        applyShadingToLoadedModel();
+      });
+    });
+
+    document.getElementById('btn-mode-finished').addEventListener('click', async () => {
+      state.viewMode = 'finished';
+      document.getElementById('btn-mode-finished').classList.add('active');
+      document.getElementById('btn-mode-casting').classList.remove('active');
+      const cur = state.cache[state.source][state.presetId];
+      if (cur?.urls?.finished_glb) await loadGlb(cur.urls.finished_glb);
+    });
+    document.getElementById('btn-mode-casting').addEventListener('click', async () => {
+      state.viewMode = 'casting';
+      document.getElementById('btn-mode-casting').classList.add('active');
+      document.getElementById('btn-mode-finished').classList.remove('active');
+      const cur = state.cache[state.source][state.presetId];
+      if (cur?.urls?.casting_glb) await loadGlb(cur.urls.casting_glb);
+    });
+
+    document.getElementById('clip-axis').addEventListener('change', (e) => {
+      state.clipAxis = e.target.value;
+      updateClipping();
+    });
+    document.getElementById('clip-slider').addEventListener('input', updateClipping);
+    document.getElementById('chk-helpers').addEventListener('change', (e) => {
+      helperGroup.visible = e.target.checked;
+    });
+
+    // Blender Clay 4-View Render
+    const clayDialog = document.getElementById('clay-dialog');
+    clayDialog.addEventListener('close', () => { clayDialog.returnValue = ''; });
+    document.getElementById('btn-render-clay').addEventListener('click', async () => {
+      setLoading(true, '正在调用 Blender 离线渲染 4 视角工业灰模图...');
+      try {
+        const res = await fetch('/api/render-clay', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            preset_id: state.presetId,
+            source: state.source,
+            mode: state.viewMode,
+            hide_gems: state.gemMode === 'hidden',
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || '渲染失败');
+        document.getElementById('clay-sheet-img').src = data.clay_4view_url;
+        clayDialog.showModal();
+        showToast(`灰模四视图完成 (${data.render_time_s}s)`);
+      } catch (e) {
+        showToast(`Blender 渲染失败: ${e.message}`);
+      } finally {
+        setLoading(false);
+      }
+    });
+
+    // Pull & Diff & Sync Modal
+    document.getElementById('btn-pull-main').addEventListener('click', async () => {
+      const res = await fetch('/api/sync/pull', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ include_allowlist: false }),
+      });
+      const data = await res.json();
+      showToast(`已从主工作台同步冻结契约: ${(data.copied || []).join(', ')}`);
+      await refreshPresetsAndSync();
+    });
+
+    const diffDialog = document.getElementById('diff-dialog');
+    diffDialog.addEventListener('close', () => { diffDialog.returnValue = ''; });
+    document.getElementById('btn-view-diff').addEventListener('click', async () => {
+      const res = await fetch('/api/sync/status');
+      const sync = await res.json();
+      renderSyncStatus(sync);
+      const chunks = (sync.files || []).filter((f) => f.changed).map((f) => `=== ${f.file} (+${f.lines_added} / -${f.lines_removed}) ===\n${f.diff_preview}`);
+      document.getElementById('diff-dialog-body').textContent = chunks.length ? chunks.join('\n\n') : '当前沙盒代码与主工作台 backend/cad/ 完全一致。';
+      diffDialog.showModal();
+    });
+
+    const syncDialog = document.getElementById('sync-dialog');
+    document.getElementById('btn-open-sync').addEventListener('click', async () => {
+      const res = await fetch('/api/sync/status');
+      const sync = await res.json();
+      renderSyncStatus(sync);
+      const lines = [
+        `当前预设: ${state.presetId}`,
+        `沙盒改动文件 (${sync.modified_count}): ${sync.modified_files.length ? sync.modified_files.join(', ') : '无代码改动'}`,
+        `冻结契约校验: ${sync.frozen_drift.length ? '异常 ' + sync.frozen_drift.join(', ') : '100% 与主工作台一致'}`,
+      ];
+      document.getElementById('sync-dialog-summary').textContent = lines.join('\n');
+      syncDialog.showModal();
+    });
+    syncDialog.addEventListener('close', async () => {
+      const val = syncDialog.returnValue;
+      syncDialog.returnValue = '';
+      if (val !== 'confirm') return;
+      const mode = document.getElementById('sync-mode-select').value;
+      setLoading(true, '正在安全备份并同步至主工作台...');
+      try {
+        const res = await fetch('/api/sync/push', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode, preset_id: state.presetId }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || '同步失败');
+        renderSyncStatus(data.sync);
+        const msg = [data.results?.code?.message, data.results?.preset?.message].filter(Boolean).join(' ');
+        showToast(msg || '同步完成');
+      } catch (e) {
+        showToast(`同步被拦截: ${e.message}`);
+      } finally {
+        setLoading(false);
+      }
+    });
+
+    // Boot: load presets, cache main baseline metadata quietly, and display sandbox emerald 3-stone ring
+    (async () => {
+      await refreshPresetsAndSync();
+      try {
+        const res = await fetch('/api/build', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            preset_id: state.presetId,
+            source: 'main',
+            force_rebuild: false,
+            use_existing_main_cache: true,
+          }),
+        });
+        if (res.ok) state.cache.main[state.presetId] = await res.json();
+      } catch (_) {}
+      await buildAndShow('sandbox');
+    })();
+  </script>
+</body>
+</html>

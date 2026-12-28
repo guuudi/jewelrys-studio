@@ -1,4 +1,4 @@
-﻿# MeetJewelry Studio v4 · One-Click Local Launcher (100% project-local, Zero C-Drive writes)
+﻿# Jewelrys Studio v4 · One-Click Local Launcher (100% project-local, Zero C-Drive writes)
 param(
     [int]$Port = 8765,
     [string]$BindHost = '127.0.0.1',
@@ -46,7 +46,7 @@ if ($existingConn) {
     Write-Host "       Please stop the old window (Ctrl+C) or run with -Port $($Port + 1) so you load the latest build." -ForegroundColor Yellow
 }
 
-Write-Host "Starting MeetJewelry Studio v4 Workbench at http://$BindHost`:$Port ..." -ForegroundColor Cyan
+Write-Host "Starting Jewelrys Studio v4 Workbench at http://$BindHost`:$Port ..." -ForegroundColor Cyan
 Push-Location (Join-Path $proj 'backend')
 try {
     & $vpy -m uvicorn api.server:app --host $BindHost --port $Port

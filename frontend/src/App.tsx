@@ -952,7 +952,7 @@ export default function App() {
       ? await Promise.resolve(vp.captureHighResPhoto(2400))
       : vp.captureSnapshot();
     if (!dataUrl) return;
-    const sku = build?.sku_code || build?.report.sku_code || spec?.preset_id || 'meetjewelry';
+    const sku = build?.sku_code || build?.report.sku_code || spec?.preset_id || 'jewelrys_studio';
     const link = document.createElement('a');
     link.download = `${sku}_产品照片_2400px.png`;
     link.href = dataUrl;
@@ -1194,7 +1194,7 @@ export default function App() {
       {/* Minimal Luxury Topbar */}
       <header className="topbar">
         <div className="brand">
-          <span className="brand-wordmark">MeetJewelry</span>
+          <span className="brand-wordmark">Jewelrys Studio</span>
           <span className="brand-divider" />
           {editingTitle && spec ? (
             <input

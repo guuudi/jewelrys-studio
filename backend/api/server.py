@@ -1,5 +1,5 @@
 """
-FastAPI backend for MeetJewelry-style Parametric Jewelry Workbench (v4).
+FastAPI backend for Jewelrys Studio Parametric Jewelry Workbench (v4).
 Connects the Web Three.js Storefront to our Python CAD engine (`Shapely` + `Manifold3D` + `ezdxf`),
 2-page A4 PDF / ZIP factory drawing pipeline, persisted design schemes,
 and optional local Blender 5.x Cycles OptiX GPU Studio renderer.
@@ -61,7 +61,7 @@ from cad.schema import RingSpec
 BLENDER_BIN = Path(os.environ.get("BLENDER_PATH", r"D:\Blender\blender.exe"))
 BLENDER_DYNAMIC_SCRIPT = BACKEND_DIR / "blender" / "render_dynamic.py"
 
-app = FastAPI(title="Parametric Jewelry Workbench API", version="4.1.0")
+app = FastAPI(title="Jewelrys Studio Workbench API", version="4.1.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],

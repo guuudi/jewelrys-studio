@@ -13,6 +13,8 @@ dist/
 # Project-local caches & generated outputs
 .cache/
 output/
+cad_workbench/output/
+Screenrecording_*.mp4
 *.tmp
 *.log
 

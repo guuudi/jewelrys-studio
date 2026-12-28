@@ -2151,7 +2151,7 @@ export const JewelryViewport3D = React.forwardRef<ViewportHandle, JewelryViewpor
 
         {/* Editorial Corner Hairlines */}
         <div className="mj-stage-chrome-corner mj-stage-chrome-tl">
-          <div className="mj-stage-chrome-primary">MEETJEWELRY</div>
+          <div className="mj-stage-chrome-primary">JEWELRYS STUDIO</div>
           <div className="mj-stage-chrome-rule" />
           <div className="mj-stage-chrome-sub">
             {viewMode === 'casting'

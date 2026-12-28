@@ -177,7 +177,7 @@ export const DeliveryModal: React.FC<Props> = ({
     ctx.font = '600 18px "Inter", "Helvetica Neue", Arial, sans-serif';
     ctx.fillStyle = 'rgba(248, 236, 224, 0.78)';
     ctx.textAlign = 'left';
-    ctx.fillText('MEETJEWELRY', 56, 56);
+    ctx.fillText('JEWELRYS STUDIO', 56, 56);
     ctx.textAlign = 'right';
     ctx.fillText(`${gemEnUpper}   ·   ${metalShort}`, 904, 56);
 
@@ -235,7 +235,7 @@ export const DeliveryModal: React.FC<Props> = ({
     ctx.font = '600 18px "Inter", "Helvetica Neue", Arial, sans-serif';
     ctx.fillStyle = 'rgba(248, 236, 224, 0.86)';
     ctx.textAlign = 'left';
-    ctx.fillText('MEETJEWELRY', 56, 56);
+    ctx.fillText('JEWELRYS STUDIO', 56, 56);
     ctx.textAlign = 'right';
     ctx.fillText(`${gemEnUpper}   ·   ${metalShort}`, 904, 56);
 
@@ -291,7 +291,7 @@ export const DeliveryModal: React.FC<Props> = ({
     ctx.textAlign = 'center';
     ctx.fillStyle = '#9a9aa2';
     ctx.font = '400 18px "PingFang SC", "Microsoft YaHei", sans-serif';
-    ctx.fillText(`MeetJewelry · ${todayStr} · 图为效果图，重量为估算，以成品为准`, 480, 1236);
+    ctx.fillText(`Jewelrys Studio · ${todayStr} · 图为效果图，重量为估算，以成品为准`, 480, 1236);
 
     const link = document.createElement('a');
     link.download = `${report.preset_id}_${skuLabel}_定制卡.png`;
@@ -569,7 +569,7 @@ export const DeliveryModal: React.FC<Props> = ({
               <div className="boutique-card-34">
                 <div className="boutique-hero-34">
                   <div className="boutique-hero-top">
-                    <span>MEETJEWELRY</span>
+                    <span>JEWELRYS STUDIO</span>
                     <span>{gemEnUpper} · {metalShort}</span>
                   </div>
                   <div className="boutique-hero-wm">{gemWatermark}</div>
@@ -610,7 +610,7 @@ export const DeliveryModal: React.FC<Props> = ({
                     <span>HK {s.hk_ring_size}#（内径 {s.inner_diameter_mm.toFixed(2)} mm）</span>
                   </div>
                   <div className="boutique-card-footer">
-                    MeetJewelry · {todayStr} · 图为效果图，重量为估算，以成品为准
+                    Jewelrys Studio · {todayStr} · 图为效果图，重量为估算，以成品为准
                   </div>
                 </div>
               </div>
