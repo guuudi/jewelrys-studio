@@ -1572,12 +1572,14 @@ vec3 wavelengthToRgb(float nm) {
 
 // Monograph Ch. 6.1 (Guy & Soler 2004) — Fast L1 Constant-Register Convex Half-Space Intersection
 // Skips back-facing planes (dot(n, r) <= 0) BEFORE computing dot(n, o) and division!
+// During interaction (uInteractiveMode > 0.5), evaluates top 48 largest primary facets for locked 60 FPS!
 bool intersectConvexGem(vec3 o, vec3 r, out float tMin, out vec3 hitN) {
   tMin = 1e6;
   hitN = vec3(0.0, 0.0, -1.0);
   bool hit = false;
+  int activeCount = (uInteractiveMode > 0.5) ? min(uPlaneCount, 48) : uPlaneCount;
   for (int i = 0; i < MAX_GEM_PLANES; i++) {
-    if (i >= uPlaneCount) break;
+    if (i >= activeCount) break;
     vec4 pl = uPlanes[i];
     float denom = dot(pl.xyz, r);
     if (denom <= 1e-5) continue;
@@ -1924,28 +1926,28 @@ vec3 traceInteractiveCenterRay(
     float Rint = exactFresnelGemToAir(cosI, nMid, cosT);
 
     if (Rint < 0.9999) {
-      // Chromatic exit dispersion fan (R, G, B refracted at exit facet with ZERO extra plane loops!)
-      vec3 exitR = refract(r, -hitN, uIorRGB.r);
       vec3 exitG = refract(r, -hitN, uIorRGB.g);
-      vec3 exitB = refract(r, -hitN, uIorRGB.b);
       if (length(exitG) > 1e-5) {
         vec3 wG = normalize(uLocalToWorldRot * normalize(exitG));
-        vec3 wR = length(exitR) > 1e-5 ? normalize(uLocalToWorldRot * normalize(exitR)) : wG;
-        vec3 wB = length(exitB) > 1e-5 ? normalize(uLocalToWorldRot * normalize(exitB)) : wG;
-
         vec3 envRGB;
-        if (isWhiteDia) {
-          envRGB = vec3(
-            sampleStudioHdrRaw(wR).r,
-            sampleStudioHdrRaw(wG).g,
-            sampleStudioHdrRaw(wB).b
-          );
+        if (bounce == 0) {
+          // Single chromatic dispersion split on primary exit only (keeps fire visible at 1/3 texture cost!)
+          vec3 exitR = refract(r, -hitN, uIorRGB.r);
+          vec3 exitB = refract(r, -hitN, uIorRGB.b);
+          vec3 wR = length(exitR) > 1e-5 ? normalize(uLocalToWorldRot * normalize(exitR)) : wG;
+          vec3 wB = length(exitB) > 1e-5 ? normalize(uLocalToWorldRot * normalize(exitB)) : wG;
+          if (isWhiteDia) {
+            envRGB = vec3(sampleStudioHdrRaw(wR).r, sampleStudioHdrRaw(wG).g, sampleStudioHdrRaw(wB).b);
+          } else {
+            vec3 baseEnv = sampleStudioHdrColored(wG, true);
+            envRGB = vec3(
+              mix(baseEnv.r, sampleStudioHdrRaw(wR).r, 0.45),
+              baseEnv.g,
+              mix(baseEnv.b, sampleStudioHdrRaw(wB).b, 0.45)
+            );
+          }
         } else {
-          envRGB = vec3(
-            sampleStudioHdrColored(wR, true).r,
-            sampleStudioHdrColored(wG, true).g,
-            sampleStudioHdrColored(wB, true).b
-          );
+          envRGB = isWhiteDia ? sampleStudioHdrRaw(wG) : sampleStudioHdrColored(wG, true);
         }
         float Tint = 1.0 - Rint;
         radiance += throughput * Tint * trans * envRGB;
