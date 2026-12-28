@@ -109,12 +109,12 @@ export function buildJewelryStudioRig(
   );
   const gemPanel = buildPanelHelper(gemScene);
 
-  // Overhead split softboxes bisected by a wide pure-black camera-axis negative-fill baffle
-  gemPanel(34, 9.0, 14.0, [0, 36, 15], [1.0, 0.99, 0.97]);
-  gemPanel(34, 9.0, 12.5, [0, 36, -15], [0.95, 0.98, 1.0]);
+  // Overhead split softboxes bisected by a wide pure-black camera-axis negative-fill baffle (Pure CIE D65 6500K)
+  gemPanel(34, 9.0, 14.0, [0, 36, 15], [1.0, 1.0, 1.0]);
+  gemPanel(34, 9.0, 12.5, [0, 36, -15], [1.0, 1.0, 1.0]);
   gemPanel(40, 11.0, 0.002, [0, 33.0, 0.0]); // Pure-black overhead negative-fill flag!
 
-  // 360° high-contrast scintillation ring: alternating blazing HDR bars & wide pure-black flags
+  // 360° high-contrast scintillation ring: alternating pure D65 HDR bars & wide pure-black flags
   const gemRingCount = 10;
   for (let i = 0; i < gemRingCount; i++) {
     const a = (i / gemRingCount) * Math.PI * 2 + 0.14;
@@ -125,24 +125,24 @@ export function buildJewelryStudioRig(
       20.0,
       i % 2 === 0 ? 22.0 : 16.0,
       [Math.cos(a) * r, y, Math.sin(a) * r],
-      i % 2 === 0 ? [1.0, 0.995, 0.98] : [0.94, 0.98, 1.0],
+      [1.0, 1.0, 1.0],
     );
     const ab = a + Math.PI / gemRingCount;
     gemPanel(7.6, 36.0, 0.002, [Math.cos(ab) * 28, 10, Math.sin(ab) * 28]);
   }
 
-  // Sharp lateral horizon light ribbons + pure-black darkroom flags at 45° / 135°
-  gemPanel(6.5, 38.0, 18.0, [-32, 4, 14], [1.0, 0.99, 0.96]);
-  gemPanel(6.5, 38.0, 16.5, [32, 3, 12], [0.95, 0.985, 1.0]);
+  // Sharp lateral horizon light ribbons (Pure CIE D65) + pure-black darkroom flags at 45° / 135°
+  gemPanel(6.5, 38.0, 18.0, [-32, 4, 14], [1.0, 1.0, 1.0]);
+  gemPanel(6.5, 38.0, 16.5, [32, 3, 12], [1.0, 1.0, 1.0]);
   gemPanel(14.0, 36.0, 0.002, [-22, 4, -22]);
   gemPanel(14.0, 36.0, 0.002, [22, 4, -22]);
   gemPanel(12.0, 28.0, 0.002, [-20, -4, 22]);
   gemPanel(12.0, 28.0, 0.002, [20, -4, 22]);
 
-  // Front/rear narrow rim strips + subtle warm lower bounce so pavilion never goes dead black
-  gemPanel(36, 4.2, 11.0, [0, 14, 34], [1.0, 0.99, 0.97]);
-  gemPanel(36, 4.2, 9.5, [0, 8, -34], [0.95, 0.98, 1.0]);
-  gemPanel(24, 6.0, 2.6, [0, -26, 20], [1.0, 0.98, 0.95]);
+  // Front/rear narrow rim strips + subtle neutral lower bounce so pavilion never goes dead black
+  gemPanel(36, 4.2, 11.0, [0, 14, 34], [1.0, 1.0, 1.0]);
+  gemPanel(36, 4.2, 9.5, [0, 8, -34], [1.0, 1.0, 1.0]);
+  gemPanel(24, 6.0, 2.6, [0, -26, 20], [1.0, 1.0, 1.0]);
 
   // High-energy pinpoint crown dispersion kickers (26–36x HDR against 0.002 black flags -> true spectral fire!)
   gemPanel(2.0, 2.0, 36.0, [10, 25, 27]);

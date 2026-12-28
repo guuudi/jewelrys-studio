@@ -28,20 +28,24 @@ export const MAX_GEM_PLANES = 96;
 export const MAX_RAY_BOUNCES = 7;
 export const NUM_SPECTRAL_BANDS = 7;
 
-// 7-band visible spectral wavelengths (μm) & D65-normalized CIE-1931 -> linear sRGB weights
-// (Sun et al. 2000 — eliminates 3-channel RGB rainbow stripe banding on bright dispersive facets!)
+// 7-band visible spectral wavelengths (μm) & pure D65-normalized CIE-1931 -> linear sRGB weights
+// (Zero red-tail leakage in 435nm blue so Royal Sapphire stays pure blue without violet cast!)
 export const SPECTRAL_WAVELENGTHS_UM: readonly number[] = [
   0.660, 0.615, 0.575, 0.540, 0.505, 0.470, 0.435,
 ];
 export const SPECTRAL_RGB_WEIGHTS: ReadonlyArray<readonly [number, number, number]> = [
-  [0.42, 0.00, 0.00], // 660 nm Deep Red
+  [0.45, 0.00, 0.00], // 660 nm Deep Red
   [0.41, 0.12, 0.00], // 615 nm Orange-Red
   [0.14, 0.31, 0.00], // 575 nm Gold-Yellow
   [0.00, 0.38, 0.03], // 540 nm Emerald Green
   [0.00, 0.17, 0.18], // 505 nm Cyan-Aqua
-  [0.00, 0.02, 0.42], // 470 nm Sky Blue
-  [0.03, 0.00, 0.37], // 435 nm Violet-Blue
+  [0.00, 0.02, 0.42], // 470 nm Royal Blue
+  [0.00, 0.00, 0.37], // 435 nm Deep Blue (pure blue, zero violet-red leakage)
 ];
+
+// Real CIE Standard Illuminant 7-band SPDs (relative to D65 white-balanced daylight)
+export const CIE_ILLUMINANT_D65_SPD: readonly number[] = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+export const CIE_ILLUMINANT_A_SPD: readonly number[] = [1.56, 1.38, 1.15, 0.92, 0.68, 0.48, 0.34];
 
 export interface GemOpticalMetrics {
   brilliancePct: number;
@@ -1464,6 +1468,9 @@ uniform vec3 uIorRGBE;                    // exact e-wave principal indices (nR_
 uniform float uIorSpec[NUM_SPECTRAL_BANDS];   // 7-band o-wave refractive indices (660..435 nm)
 uniform float uIorSpecE[NUM_SPECTRAL_BANDS];  // 7-band e-wave refractive indices (660..435 nm)
 uniform vec3 uSpecRgbW[NUM_SPECTRAL_BANDS];   // CIE-1931 -> linear sRGB normalized weights (sum == vec3(1.0))
+uniform float uIlluminantSpd[NUM_SPECTRAL_BANDS]; // CIE Standard Illuminant SPD (D65 6500K or A 2856K)
+uniform vec3 uIlluminantRgb;                  // Matching RGB illuminant gain for interactive mode
+uniform float uToneExposure;                  // Khronos PBR Neutral exposure multiplier (default 1.06)
 uniform vec3 uSigmaA;                     // exact Beer-Lambert σ_o(λ) / σ_α(λ) in mm^-1
 uniform vec3 uSigmaAE;                    // exact Beer-Lambert σ_e(λ) / σ_β(λ) in mm^-1
 uniform vec3 uSigmaA3;                    // exact Beer-Lambert σ_γ(λ) in mm^-1 (biaxial 3rd axis)
@@ -1618,6 +1625,24 @@ float evalSpectralSigma(vec3 sigRGB, vec3 bandRgbNorm) {
   return mix(lin, minSig, clamp(domPass * 0.84, 0.0, 0.86));
 }
 
+// Khronos PBR Neutral Tone Mapping (official glTF / high-jewelry hue-preserving standard):
+// Eliminates ACES Filmic's Notorious-Six Blue->Purple (Sapphire) & Red->Orange (Ruby) hue shifts!
+// Highlights smoothly desaturate toward pure white while keeping 100% authentic gem hue.
+vec3 khronosPbrNeutralToneMapping(vec3 color) {
+  const float startCompression = 0.80 - 0.04;
+  const float desaturation = 0.15;
+  float x = min(color.r, min(color.g, color.b));
+  float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
+  color -= offset;
+  float peak = max(color.r, max(color.g, color.b));
+  if (peak < startCompression) return max(color, vec3(0.0));
+  const float d = 1.0 - startCompression;
+  float newPeak = 1.0 - d * d / (peak + d - startCompression);
+  color *= newPeak / peak;
+  float g = 1.0 - 1.0 / (desaturation * (peak - newPeak) + 1.0);
+  return max(mix(color, vec3(newPeak), g), vec3(0.0));
+}
+
 // GGX micro-facet crown specular lobe driven by live facet micro-roughness uCrownRough
 float crownGgxSpec(vec3 N, vec3 V, vec3 L, float rough) {
   float r = clamp(rough, 0.004, 0.35);
@@ -1662,7 +1687,8 @@ vec3 sampleStudioHdrColored(vec3 dirW, bool isInternalExit) {
   float upperTent = mix(0.24, 1.42, pow(clamp(d.y, 0.0, 1.0), 0.85)) * ribMod;
   float lowerGallery = mix(0.32, 0.11, pow(clamp(-d.y, 0.0, 1.0), 0.72)) * (0.38 + 0.62 * ribA);
   float tentLuma = (d.y >= 0.0) ? upperTent : lowerGallery;
-  vec3 tentTint = (d.y >= 0.0) ? vec3(1.0, 0.996, 0.992) : vec3(0.98, 0.968, 0.952);
+  // Pure CIE D65 neutral daylight tent tint (zero warm/cool bias!)
+  vec3 tentTint = vec3(1.0);
 
   vec3 rawSoft = raw / (vec3(1.0) + raw * 0.032);
   vec3 combined = rawSoft * 0.92 + tentTint * tentLuma * uTentFill;
@@ -2014,8 +2040,7 @@ void main() {
 
     vec3 envCoat = sampleStudioHdrColored(reflWorld, false) * fEntry * (1.0 - clamp(uCrownRough * 2.2, 0.0, 0.55));
     vec3 totalHdr = (vec3(1.0) - fEntry) * (diffuseBody + pyriteGlint) + envCoat;
-    gl_FragColor = vec4(max(totalHdr, vec3(0.0)), 1.0);
-    #include <tonemapping_fragment>
+    gl_FragColor = vec4(khronosPbrNeutralToneMapping(max(totalHdr, vec3(0.0)) * uToneExposure), 1.0);
     #include <colorspace_fragment>
     return;
   }
@@ -2032,8 +2057,7 @@ void main() {
     vec3 sssRim = pow(uGemBaseColor, vec3(0.75)) * (0.55 + 0.45 * wrap0) * rim * 0.65;
     vec3 envCoat = sampleStudioHdrColored(reflWorld, false) * fEntry * (1.0 - clamp(uCrownRough * 2.0, 0.0, 0.45));
     vec3 totalHdr = (vec3(1.0) - fEntry) * (sssCore + sssRim) + envCoat;
-    gl_FragColor = vec4(max(totalHdr, vec3(0.0)), 1.0);
-    #include <tonemapping_fragment>
+    gl_FragColor = vec4(khronosPbrNeutralToneMapping(max(totalHdr, vec3(0.0)) * uToneExposure), 1.0);
     #include <colorspace_fragment>
     return;
   }
@@ -2068,14 +2092,15 @@ void main() {
 
   if (uInteractiveMode > 0.5) {
     // Interactive mode: 1 center-wavelength internal trace (4 bounces) + RGB exit dispersion, DR off!
-    internalRad = traceInteractiveCenterRay(oEntry, ILocal, nLocal, isWhiteDia, fluoRad, avgPathMm);
+    internalRad = traceInteractiveCenterRay(oEntry, ILocal, nLocal, isWhiteDia, fluoRad, avgPathMm) * uIlluminantRgb;
+    fluoRad *= uIlluminantRgb;
   } else {
-    // Full static settle frame: 7-band continuous spectral integration (Sun et al. 2000) + full 5-band DR!
+    // Full static settle frame: 7-band continuous spectral integration * CIE Standard Illuminant SPD!
     int primaryPolMode = hasStrongBiref ? 1 : 0;
     float pathSum = 0.0;
 
     for (int k = 0; k < NUM_SPECTRAL_BANDS; k++) {
-      vec3 wBand = uSpecRgbW[k];
+      vec3 wBand = uSpecRgbW[k] * uIlluminantSpd[k];
       vec3 bFluo = vec3(0.0);
       float bPath = 0.0;
       vec3 bRad = traceColoredSpectralBand(
@@ -2103,15 +2128,15 @@ void main() {
 
       vec3 eRad = vec3(0.0);
       vec3 eFluo = vec3(0.0);
-      const vec3 eW0 = vec3(0.55, 0.00, 0.00);
+      const vec3 eW0 = vec3(0.58, 0.00, 0.00);
       const vec3 eW2 = vec3(0.42, 0.35, 0.00);
       const vec3 eW3 = vec3(0.00, 0.45, 0.06);
       const vec3 eW4 = vec3(0.00, 0.20, 0.40);
-      const vec3 eW6 = vec3(0.03, 0.00, 0.54);
+      const vec3 eW6 = vec3(0.00, 0.00, 0.54);
 
       for (int j = 0; j < 5; j++) {
         int k = (j == 0) ? 0 : ((j == 1) ? 2 : ((j == 2) ? 3 : ((j == 3) ? 4 : 6)));
-        vec3 wB = (j == 0) ? eW0 : ((j == 1) ? eW2 : ((j == 2) ? eW3 : ((j == 3) ? eW4 : eW6)));
+        vec3 wB = ((j == 0) ? eW0 : ((j == 1) ? eW2 : ((j == 2) ? eW3 : ((j == 3) ? eW4 : eW6)))) * uIlluminantSpd[k];
         float nO_k = uIorSpec[k];
         float nE_k = max(1.1, uIorSpecE[k]);
         float nEff = (nO_k * nE_k) / sqrt(nO_k * nO_k * sin2Theta0 + nE_k * nE_k * cosTheta0 * cosTheta0);
@@ -2197,10 +2222,10 @@ void main() {
     transmitted *= (compressed / trMax);
   }
 
-  vec3 totalHdr = crownReflect + transmitted;
-  gl_FragColor = vec4(max(totalHdr, vec3(0.0)), 1.0);
+  vec3 totalHdr = crownReflect * uIlluminantRgb + transmitted;
+  // Khronos PBR Neutral Tone Mapping: 100% faithful gem hue (ZERO ACES Blue->Purple or Red->Orange shift!)
+  gl_FragColor = vec4(khronosPbrNeutralToneMapping(max(totalHdr, vec3(0.0)) * uToneExposure), 1.0);
 
-  #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
 `;
@@ -2303,6 +2328,9 @@ export function createRayTracedGemMaterial(
     uIorSpec: { value: spec7.nO },
     uIorSpecE: { value: spec7.nE },
     uSpecRgbW: { value: specRgbWeights },
+    uIlluminantSpd: { value: [...CIE_ILLUMINANT_D65_SPD] },
+    uIlluminantRgb: { value: new THREE.Vector3(1.0, 1.0, 1.0) },
+    uToneExposure: { value: 1.06 },
     uSigmaA: { value: sigmaA },
     uSigmaAE: { value: sigmaAE },
     uSigmaA3: { value: sigmaA3 },
@@ -2338,7 +2366,7 @@ export function createRayTracedGemMaterial(
     side: THREE.FrontSide,
     transparent: false,
     depthWrite: true,
-    toneMapped: true,
+    toneMapped: false, // Uses built-in Khronos PBR Neutral hue-preserving tone mapping!
   });
 
   const debugInfo: RayTracedGemDebugInfo = {
@@ -3262,7 +3290,7 @@ export function createOpalMaterial(
     side: THREE.FrontSide,
     transparent: false,
     depthWrite: true,
-    toneMapped: true,
+    toneMapped: false, // Uses built-in Khronos PBR Neutral hue-preserving tone mapping!
   });
 
   const debugInfo: RayTracedGemDebugInfo = {
@@ -3413,7 +3441,7 @@ export function createAdularescenceMaterial(
     side: THREE.FrontSide,
     transparent: false,
     depthWrite: true,
-    toneMapped: true,
+    toneMapped: false, // Uses built-in Khronos PBR Neutral hue-preserving tone mapping!
   });
 
   const debugInfo: RayTracedGemDebugInfo = {
@@ -3612,7 +3640,7 @@ export function createMeleeGemMaterial(
     side: THREE.FrontSide,
     transparent: false,
     depthWrite: true,
-    toneMapped: true,
+    toneMapped: false, // Uses built-in Khronos PBR Neutral hue-preserving tone mapping!
   });
 }
 
