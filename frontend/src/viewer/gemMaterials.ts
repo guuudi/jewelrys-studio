@@ -1602,12 +1602,20 @@ float henyeyGreenstein(float cosTheta, float g) {
   return (1.0 - g2) / (12.5663706 * denom * sqrt(denom));
 }
 
-// Smooth continuous spectral Beer-Lambert absorption σ(λ_u) interpolated across 660->540->435 nm
-float evalSpectralSigma(vec3 sigRGB, float u) {
-  if (u <= 0.5) {
-    return mix(sigRGB.r, sigRGB.g, u * 2.0);
-  }
-  return mix(sigRGB.g, sigRGB.b, (u - 0.5) * 2.0);
+// Crystal-field flat-window spectral Beer-Lambert absorption σ(λ_k):
+// Preserves vivid passband transmittance across R (660-615nm), G (575-505nm), B (470-435nm)
+// so 7-band static integration matches the luminous interactive RGB color with ZERO dark jump!
+float evalSpectralSigma(vec3 sigRGB, vec3 bandRgbNorm) {
+  float lin = dot(sigRGB, bandRgbNorm);
+  float minSig = min(sigRGB.r, min(sigRGB.g, sigRGB.b));
+  float domPass = max(
+    bandRgbNorm.r * step(sigRGB.r, minSig + 0.09),
+    max(
+      bandRgbNorm.g * step(sigRGB.g, minSig + 0.09),
+      bandRgbNorm.b * step(sigRGB.b, minSig + 0.09)
+    )
+  );
+  return mix(lin, minSig, clamp(domPass * 0.84, 0.0, 0.86));
 }
 
 // GGX micro-facet crown specular lobe driven by live facet micro-roughness uCrownRough
@@ -1931,23 +1939,20 @@ vec3 traceInteractiveCenterRay(
         vec3 wG = normalize(uLocalToWorldRot * normalize(exitG));
         vec3 envRGB;
         if (bounce == 0) {
-          // Single chromatic dispersion split on primary exit only (keeps fire visible at 1/3 texture cost!)
+          // Single chromatic dispersion split on primary exit (matches static studio tent & fire!)
           vec3 exitR = refract(r, -hitN, uIorRGB.r);
           vec3 exitB = refract(r, -hitN, uIorRGB.b);
           vec3 wR = length(exitR) > 1e-5 ? normalize(uLocalToWorldRot * normalize(exitR)) : wG;
           vec3 wB = length(exitB) > 1e-5 ? normalize(uLocalToWorldRot * normalize(exitB)) : wG;
-          if (isWhiteDia) {
-            envRGB = vec3(sampleStudioHdrRaw(wR).r, sampleStudioHdrRaw(wG).g, sampleStudioHdrRaw(wB).b);
-          } else {
-            vec3 baseEnv = sampleStudioHdrColored(wG, true);
-            envRGB = vec3(
-              mix(baseEnv.r, sampleStudioHdrRaw(wR).r, 0.45),
-              baseEnv.g,
-              mix(baseEnv.b, sampleStudioHdrRaw(wB).b, 0.45)
-            );
-          }
+          vec3 baseEnv = sampleStudioHdrColored(wG, true);
+          float dispMix = isWhiteDia ? 0.62 : 0.45;
+          envRGB = vec3(
+            mix(baseEnv.r, sampleStudioHdrRaw(wR).r, dispMix),
+            baseEnv.g,
+            mix(baseEnv.b, sampleStudioHdrRaw(wB).b, dispMix)
+          );
         } else {
-          envRGB = isWhiteDia ? sampleStudioHdrRaw(wG) : sampleStudioHdrColored(wG, true);
+          envRGB = sampleStudioHdrColored(wG, true);
         }
         float Tint = 1.0 - Rint;
         radiance += throughput * Tint * trans * envRGB;
@@ -1971,8 +1976,8 @@ vec3 traceInteractiveCenterRay(
     : transO;
   if (throughput > 0.02 && max(finalTrans.r, max(finalTrans.g, finalTrans.b)) > 0.005) {
     vec3 escWorld = normalize(uLocalToWorldRot * r);
-    vec3 envEsc = isWhiteDia ? sampleStudioHdrRaw(escWorld) : sampleStudioHdrColored(escWorld, true);
-    radiance += throughput * finalTrans * envEsc * 0.58;
+    vec3 envEsc = sampleStudioHdrColored(escWorld, true);
+    radiance += throughput * finalTrans * envEsc * 0.60;
   }
 
   outPathMm = totalPathMm;
@@ -1996,30 +2001,6 @@ void main() {
   float fEntryG = exactFresnelAirToGem(cosEntry, uIorRGB.g);
   float fEntryB = exactFresnelAirToGem(cosEntry, uIorRGB.b);
   vec3 fEntry = vec3(fEntryR, fEntryG, fEntryB);
-
-  // FROZEN WHITE DIAMOND BRANCH (100% untouched baseline in static mode; fast center-ray during drag!)
-  if (uIsWhiteDiamond > 0.5) {
-    vec3 crownReflect = sampleStudioHdrRaw(reflWorld) * fEntry;
-    vec3 transmitted;
-    if (uInteractiveMode > 0.5) {
-      vec3 fFast;
-      float pFast;
-      vec3 radFast = traceInteractiveCenterRay(oEntry, ILocal, nLocal, true, fFast, pFast);
-      transmitted = (vec3(1.0) - fEntry) * (radFast + fFast);
-    } else {
-      float fluoR, fluoG, fluoB;
-      float pathR, pathG, pathB;
-      float radR = traceWhiteDiamondChannel(oEntry, ILocal, nLocal, uIorRGB.r, uSigmaA.r, 0, fluoR, pathR);
-      float radG = traceWhiteDiamondChannel(oEntry, ILocal, nLocal, uIorRGB.g, uSigmaA.g, 1, fluoG, pathG);
-      float radB = traceWhiteDiamondChannel(oEntry, ILocal, nLocal, uIorRGB.b, uSigmaA.b, 2, fluoB, pathB);
-      transmitted = (vec3(1.0) - fEntry) * (vec3(radR, radG, radB) + vec3(fluoR, fluoG, fluoB));
-    }
-    vec3 totalHdr = crownReflect + transmitted;
-    gl_FragColor = vec4(max(totalHdr, vec3(0.0)), 1.0);
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-    return;
-  }
 
   // OPAQUE AGGREGATE GEMSTONES (Lapis Lazuli with metallic FeS2 pyrite flecks)
   if (uOpaqueAggregate > 0.5) {
@@ -2063,7 +2044,9 @@ void main() {
     return;
   }
 
-  // TRANSPARENT FACETED COLORED GEMSTONES & FANCY DIAMONDS (Monograph v2.0 + 7-Band Spectral!)
+  // TRANSPARENT FACETED GEMSTONES (White Diamond + Fancy Diamonds + Colored Gems — Unified 7-Band Standard!)
+  // Uses luminous structured light-tent studio (eliminating dead-black diamond extinction while keeping
+  // crisp dark contrast arrows) and flat-window spectral absorption (matching dragging & static colors 1:1!)
   float crownGlossAtten = 1.0 - clamp(uCrownRough * 2.4, 0.0, 0.45);
   vec3 crownReflect = sampleStudioHdrColored(reflWorld, false) * fEntry * crownGlossAtten;
 
@@ -2083,28 +2066,28 @@ void main() {
   }
 
   // 2. Interactive Fast Center-Ray vs. Full Static 7-Band Spectral + 5-Band Birefringent DR
-  bool hasStrongBiref = abs(uBirefringence) >= 0.018;
+  bool isWhiteDia = uIsWhiteDiamond > 0.5;
+  bool hasStrongBiref = !isWhiteDia && abs(uBirefringence) >= 0.018;
   vec3 internalRad = vec3(0.0);
   vec3 fluoRad = vec3(0.0);
   float avgPathMm = 0.0;
 
   if (uInteractiveMode > 0.5) {
     // Interactive mode: 1 center-wavelength internal trace (4 bounces) + RGB exit dispersion, DR off!
-    internalRad = traceInteractiveCenterRay(oEntry, ILocal, nLocal, false, fluoRad, avgPathMm);
+    internalRad = traceInteractiveCenterRay(oEntry, ILocal, nLocal, isWhiteDia, fluoRad, avgPathMm);
   } else {
     // Full static settle frame: 7-band continuous spectral integration (Sun et al. 2000) + full 5-band DR!
     int primaryPolMode = hasStrongBiref ? 1 : 0;
     float pathSum = 0.0;
 
     for (int k = 0; k < NUM_SPECTRAL_BANDS; k++) {
-      float u = float(k) / float(NUM_SPECTRAL_BANDS - 1);
       vec3 wBand = uSpecRgbW[k];
       float wSum = max(1e-4, wBand.r + wBand.g + wBand.b);
       vec3 bandRgbNorm = wBand / wSum;
 
-      float sigO_k = evalSpectralSigma(uSigmaA, u);
-      float sigE_k = evalSpectralSigma(uSigmaAE, u);
-      float sig3_k = evalSpectralSigma(uSigmaA3, u);
+      float sigO_k = evalSpectralSigma(uSigmaA, bandRgbNorm);
+      float sigE_k = evalSpectralSigma(uSigmaAE, bandRgbNorm);
+      float sig3_k = evalSpectralSigma(uSigmaA3, bandRgbNorm);
 
       float bFluo = 0.0;
       float bPath = 0.0;
@@ -2142,14 +2125,13 @@ void main() {
       for (int j = 0; j < 5; j++) {
         int k = (j == 0) ? 0 : ((j == 1) ? 2 : ((j == 2) ? 3 : ((j == 3) ? 4 : 6)));
         vec3 wB = (j == 0) ? eW0 : ((j == 1) ? eW2 : ((j == 2) ? eW3 : ((j == 3) ? eW4 : eW6)));
-        float u = float(k) / float(NUM_SPECTRAL_BANDS - 1);
         float nO_k = uIorSpec[k];
         float nE_k = max(1.1, uIorSpecE[k]);
         float nEff = (nO_k * nE_k) / sqrt(nO_k * nO_k * sin2Theta0 + nE_k * nE_k * cosTheta0 * cosTheta0);
         vec3 bNorm = wB / max(1e-4, wB.r + wB.g + wB.b);
-        float sigO_k = evalSpectralSigma(uSigmaA, u);
-        float sigE_k = evalSpectralSigma(uSigmaAE, u);
-        float sig3_k = evalSpectralSigma(uSigmaA3, u);
+        float sigO_k = evalSpectralSigma(uSigmaA, bNorm);
+        float sigE_k = evalSpectralSigma(uSigmaAE, bNorm);
+        float sig3_k = evalSpectralSigma(uSigmaA3, bNorm);
         float fE = 0.0;
         float pE = 0.0;
         float rE = traceColoredSpectralBand(
@@ -2307,11 +2289,11 @@ export function createRayTracedGemMaterial(
                 : 0.014;
 
   const envExposure = isWhiteDiamond
-    ? 1.05
+    ? 1.24
     : isColorless
-      ? 1.08
+      ? 1.20
       : gem.ior >= 2.1
-        ? 1.16
+        ? 1.18
         : 1.24;
 
   const paddedPlanes: THREE.Vector4[] = [];
@@ -2351,7 +2333,7 @@ export function createRayTracedGemMaterial(
     uFluorescenceStrength: { value: sp.fluoStrength },
     uCrownRough: { value: crownRough },
     uEnvExposure: { value: envExposure },
-    uTentFill: { value: isColorless ? 0.0 : sp.tentFill },
+    uTentFill: { value: isWhiteDiamond ? 0.44 : isColorless ? 0.40 : sp.tentFill },
     uGemJardin: { value: sp.jardin },
     uVelvetSilk: { value: sp.velvetSilk },
     uGemOpalPoc: { value: sp.opalPoc },
@@ -2378,8 +2360,8 @@ export function createRayTracedGemMaterial(
 
   const debugInfo: RayTracedGemDebugInfo = {
     shaderKey: isWhiteDiamond
-      ? 'gem-raytrace-v7-closed-halfspace-7bounce'
-      : 'gem-raytrace-v9-7band-spectral-datatex',
+      ? 'gem-raytrace-v10-diamond-7band-luminous'
+      : 'gem-raytrace-v10-7band-flatwindow',
     gemId: id,
     iorModel: rgbIors.model,
     nRGB: [
@@ -2403,7 +2385,7 @@ export function createRayTracedGemMaterial(
     sigmaSMmInv: Number((isWhiteDiamond ? 0.0 : sp.sigmaS).toFixed(4)),
     scatterG: Number(sp.scatterG.toFixed(2)),
     crownRough: Number(crownRough.toFixed(4)),
-    spectralBands: isWhiteDiamond ? 3 : NUM_SPECTRAL_BANDS,
+    spectralBands: NUM_SPECTRAL_BANDS,
     doubleRefractionActive: !isWhiteDiamond && Math.abs(sp.birefringence) >= 0.018,
     crystalAxis: [
       Number(sp.crystalAxis.x.toFixed(2)),
