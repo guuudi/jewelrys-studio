@@ -712,8 +712,11 @@ export const JewelryViewport3D = React.forwardRef<ViewportHandle, JewelryViewpor
     const studioDarkRef = useRef<JewelryStudioRig | null>(null);
     const studioLightRef = useRef<JewelryStudioRig | null>(null);
     const studioCubeMatsRef = useRef<{ mat: THREE.ShaderMaterial; isHero: boolean }[]>([]);
-    const activeFinishedMatsRef = useRef<THREE.Material[]>([]);
+    const activeMetalMatRef = useRef<THREE.Material | null>(null);
+    const activeGemMatsRef = useRef<THREE.Material[]>([]);
     const activeCastingMatsRef = useRef<THREE.Material[]>([]);
+    const heroDebugListRef = useRef<RayTracedGemDebugInfo[]>([]);
+    const slowGpuModeRef = useRef<boolean>(false);
     const finishedCacheRef = useRef<Map<string, CachedFinishedEntry>>(new Map());
     const castingCacheRef = useRef<Map<string, CachedCastingEntry>>(new Map());
     const finishedLoadSeqRef = useRef<number>(0);
@@ -725,7 +728,9 @@ export const JewelryViewport3D = React.forwardRef<ViewportHandle, JewelryViewpor
     const camGoalRef = useRef<{ pos: THREE.Vector3; target: THREE.Vector3 } | null>(null);
     const userDraggedRef = useRef<boolean>(false);
     const isInteractingRef = useRef<boolean>(false);
-    const interactiveQualityRef = useRef<boolean>(false);
+    // Always start first frame in fast interactive mode (uInteractiveMode=1, 3 bounces, dpr<=1)
+    // so Windows Chrome/Edge ANGLE D3D11 never stalls/TDRs on initial paint; auto-settles 260ms later!
+    const interactiveQualityRef = useRef<boolean>(true);
     const settleTimerRef = useRef<number | null>(null);
     const rafIdRef = useRef<number>(0);
     const scheduleRenderRef = useRef<() => void>(() => {});
@@ -1125,19 +1130,117 @@ export const JewelryViewport3D = React.forwardRef<ViewportHandle, JewelryViewpor
     }, [showDims, report, spec, updateProjectedDims]);
 
     /**
+     * Lightweight metadata publisher (ZERO GPU / shader work when only SKU, jobId, report, or name changes!).
+     */
+    const publishCommittedMeta = useCallback((loadSeq: number, glbUrl: string) => {
+      const curSpec = specRef.current;
+      const curMainGem = mainGemRef.current;
+      const curMetal = metalRef.current;
+      const curFinish = metalFinishRef.current;
+      const heroDebugList = heroDebugListRef.current;
+      const primaryHero = heroDebugList[0];
+
+      const resolvedW =
+        curSpec && Number.isFinite(curSpec.main_stone.width_x_mm) && curSpec.main_stone.width_x_mm > 0.1
+          ? curSpec.main_stone.width_x_mm
+          : primaryHero?.gemSizeMm?.[0] || 0;
+      const resolvedL =
+        curSpec && Number.isFinite(curSpec.main_stone.length_y_mm) && curSpec.main_stone.length_y_mm > 0.1
+          ? curSpec.main_stone.length_y_mm
+          : primaryHero?.gemSizeMm?.[1] || 0;
+      const resolvedD =
+        curSpec && Number.isFinite(curSpec.main_stone.depth_mm) && curSpec.main_stone.depth_mm > 0.1
+          ? curSpec.main_stone.depth_mm
+          : primaryHero?.gemSizeMm?.[2] || 0;
+
+      const resolvedSku = activeSkuRef.current || reportRef.current?.sku_code || '';
+      const nextMeta: CommittedStageMeta = {
+        sku: resolvedSku,
+        jobId: jobIdRef.current,
+        presetId: curSpec?.preset_id || '',
+        nameZh: curSpec?.name_zh || reportRef.current?.name_zh || '',
+        cut: curSpec?.main_stone.cut || 'cushion',
+        widthMm: resolvedW,
+        lengthMm: resolvedL,
+        depthMm: resolvedD,
+        mainGem: curMainGem,
+        metal: curMetal,
+        report: reportRef.current,
+      };
+      setCommittedMeta((prev) => {
+        if (
+          prev &&
+          prev.sku === nextMeta.sku &&
+          prev.jobId === nextMeta.jobId &&
+          prev.presetId === nextMeta.presetId &&
+          prev.nameZh === nextMeta.nameZh &&
+          prev.cut === nextMeta.cut &&
+          prev.widthMm === nextMeta.widthMm &&
+          prev.lengthMm === nextMeta.lengthMm &&
+          prev.depthMm === nextMeta.depthMm &&
+          prev.mainGem === nextMeta.mainGem &&
+          prev.metal === nextMeta.metal &&
+          prev.report === nextMeta.report
+        ) {
+          return prev;
+        }
+        return nextMeta;
+      });
+      onStageCommittedRef.current?.(nextMeta);
+
+      (window as unknown as Record<string, unknown>).__MEETJEWELRY_OPTICS__ = {
+        sku: resolvedSku,
+        jobId: jobIdRef.current,
+        glbUrl,
+        loadSeq,
+        presetId: curSpec?.preset_id || '',
+        cut: nextMeta.cut,
+        mainStoneMm: [resolvedW, resolvedL, resolvedD],
+        gemId: curMainGem?.id || '',
+        metalId: curMetal?.id || '',
+        metalFinish: curFinish,
+        envMode: stageThemeRef.current,
+        studioBlackFlag: true,
+        gemBlackFlagCubeMap: true,
+        metalLightTentPmrem: true,
+        heroStones: heroDebugList,
+      };
+    }, []);
+
+    /**
+     * Metal-only hot-swap: updates precious metal PBR without touching or recompiling any gemstone shaders!
+     */
+    const applyMetalMaterialOnly = useCallback((root: THREE.Group) => {
+      const prevMetal = activeMetalMatRef.current;
+      const nextMetal = createPreciousMetalMaterial(metalRef.current, false, metalFinishRef.current);
+      root.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        if (obj.userData.__role === 'metal') {
+          obj.material = nextMetal;
+          obj.renderOrder = 0;
+        }
+      });
+      activeMetalMatRef.current = nextMetal;
+      if (prevMetal && prevMetal !== nextMetal) {
+        prevMetal.dispose();
+      }
+      scheduleRenderRef.current();
+    }, []);
+
+    /**
      * In-place optical material assignment for the currently attached finished root.
-     * Reuses cached `ExtractedConvexPlanes` stored on each mesh so switching gemstones,
-     * metals, or polished/satin finish completes in <12 ms with ZERO GLB reload!
+     * Creates and binds new ShaderMaterials BEFORE disposing old ones so Three.js WebGLPrograms
+     * refcount never drops to 0 (prevents Windows ANGLE D3D11 `fxc.exe` shader re-compilation!).
      */
     const applyFinishedMaterials = useCallback(
       (root: THREE.Group, loadSeq: number, glbUrl: string) => {
         const activeRig = ensureStudioRig(stageThemeRef.current);
         if (!activeRig) return;
 
-        // Dispose only previously assigned materials (never geometries cached in LRU)
-        disposeMaterialSet(activeFinishedMatsRef.current);
-        activeFinishedMatsRef.current = [];
-        studioCubeMatsRef.current = [];
+        const prevMetalMat = activeMetalMatRef.current;
+        const prevGemMats = activeGemMatsRef.current;
+        const nextGemMats: THREE.Material[] = [];
+        const nextCubeMats: { mat: THREE.ShaderMaterial; isHero: boolean }[] = [];
 
         const curMetal = metalRef.current;
         const curFinish = metalFinishRef.current;
@@ -1159,7 +1262,6 @@ export const JewelryViewport3D = React.forwardRef<ViewportHandle, JewelryViewpor
         };
 
         const metalMat = createPreciousMetalMaterial(curMetal, false, curFinish);
-        activeFinishedMatsRef.current.push(metalMat);
         const heroDebugList: RayTracedGemDebugInfo[] = [];
 
         root.traverse((obj) => {
@@ -1174,7 +1276,6 @@ export const JewelryViewport3D = React.forwardRef<ViewportHandle, JewelryViewpor
           }
 
           if ((role === 'hero_main' || role === 'hero_cluster') && obj.geometry) {
-            // Center hero stone always hot-swaps to live `curMainGem`; cluster side stones honor cluster_side_gem_id or node gem
             let gemInfo: GemstoneInfo;
             if (role === 'hero_main' && curMainGem) {
               gemInfo = curMainGem;
@@ -1214,19 +1315,20 @@ export const JewelryViewport3D = React.forwardRef<ViewportHandle, JewelryViewpor
               useHeroBlackFlag = true;
             }
 
-            // Respect active interactive quality mode so mid-spin gem swaps never stall GPU
+            // Respect active interactive quality mode (3 bounces interactive vs 7/5 bounces static)
+            const staticBounces = slowGpuModeRef.current ? 5 : 7;
             if (mat.uniforms?.uInteractiveMode) {
               mat.uniforms.uInteractiveMode.value = interactiveQualityRef.current ? 1.0 : 0.0;
             }
             if (mat.uniforms?.uMaxBounces) {
-              mat.uniforms.uMaxBounces.value = interactiveQualityRef.current ? 4 : 7;
+              mat.uniforms.uMaxBounces.value = interactiveQualityRef.current ? 3 : staticBounces;
             }
 
             obj.material = mat;
             obj.renderOrder = 2;
             bindRayTracedGemTransform(obj, mat);
-            activeFinishedMatsRef.current.push(mat);
-            studioCubeMatsRef.current.push({ mat, isHero: useHeroBlackFlag });
+            nextGemMats.push(mat);
+            nextCubeMats.push({ mat, isHero: useHeroBlackFlag });
             heroDebugList.push(debugInfo);
             return;
           }
@@ -1240,63 +1342,30 @@ export const JewelryViewport3D = React.forwardRef<ViewportHandle, JewelryViewpor
           });
           obj.material = meleeMat;
           obj.renderOrder = 1;
-          activeFinishedMatsRef.current.push(meleeMat);
-          studioCubeMatsRef.current.push({ mat: meleeMat, isHero: false });
+          nextGemMats.push(meleeMat);
+          nextCubeMats.push({ mat: meleeMat, isHero: false });
         });
 
-        // Atomically publish committed metadata & live optical telemetry
-        const primaryHero = heroDebugList[0];
-        const resolvedW =
-          curSpec && Number.isFinite(curSpec.main_stone.width_x_mm) && curSpec.main_stone.width_x_mm > 0.1
-            ? curSpec.main_stone.width_x_mm
-            : primaryHero?.gemSizeMm?.[0] || 0;
-        const resolvedL =
-          curSpec && Number.isFinite(curSpec.main_stone.length_y_mm) && curSpec.main_stone.length_y_mm > 0.1
-            ? curSpec.main_stone.length_y_mm
-            : primaryHero?.gemSizeMm?.[1] || 0;
-        const resolvedD =
-          curSpec && Number.isFinite(curSpec.main_stone.depth_mm) && curSpec.main_stone.depth_mm > 0.1
-            ? curSpec.main_stone.depth_mm
-            : primaryHero?.gemSizeMm?.[2] || 0;
+        activeMetalMatRef.current = metalMat;
+        activeGemMatsRef.current = nextGemMats;
+        studioCubeMatsRef.current = nextCubeMats;
+        heroDebugListRef.current = heroDebugList;
 
-        const resolvedSku = activeSkuRef.current || reportRef.current?.sku_code || '';
-        const nextMeta: CommittedStageMeta = {
-          sku: resolvedSku,
-          jobId: jobIdRef.current,
-          presetId: curSpec?.preset_id || '',
-          nameZh: curSpec?.name_zh || reportRef.current?.name_zh || '',
-          cut: curSpec?.main_stone.cut || 'cushion',
-          widthMm: resolvedW,
-          lengthMm: resolvedL,
-          depthMm: resolvedD,
-          mainGem: curMainGem,
-          metal: curMetal,
-          report: reportRef.current,
-        };
-        setCommittedMeta(nextMeta);
-        onStageCommittedRef.current?.(nextMeta);
+        // Defer old material disposal by one macrotask AFTER new materials are rendered so Three.js
+        // WebGLPrograms keeps the compiled D3D11 shader program warm (zero fxc.exe recompile!).
+        window.setTimeout(() => {
+          if (prevMetalMat && prevMetalMat !== activeMetalMatRef.current) {
+            prevMetalMat.dispose();
+          }
+          if (prevGemMats.length > 0 && prevGemMats !== activeGemMatsRef.current) {
+            disposeMaterialSet(prevGemMats);
+          }
+        }, 50);
 
-        (window as unknown as Record<string, unknown>).__MEETJEWELRY_OPTICS__ = {
-          sku: resolvedSku,
-          jobId: jobIdRef.current,
-          glbUrl,
-          loadSeq,
-          presetId: curSpec?.preset_id || '',
-          cut: nextMeta.cut,
-          mainStoneMm: [resolvedW, resolvedL, resolvedD],
-          gemId: curMainGem?.id || '',
-          metalId: curMetal?.id || '',
-          metalFinish: curFinish,
-          envMode: stageThemeRef.current,
-          studioBlackFlag: true,
-          gemBlackFlagCubeMap: true,
-          metalLightTentPmrem: true,
-          heroStones: heroDebugList,
-        };
-
+        publishCommittedMeta(loadSeq, glbUrl);
         scheduleRenderRef.current();
       },
-      [ensureStudioRig],
+      [ensureStudioRig, publishCommittedMeta],
     );
 
     const applyCastingMaterials = useCallback((root: THREE.Group) => {
@@ -1356,10 +1425,11 @@ export const JewelryViewport3D = React.forwardRef<ViewportHandle, JewelryViewpor
         preserveDrawingBuffer: false,
         powerPreference: 'high-performance',
       });
-      const fullDpr = () => Math.min(window.devicePixelRatio || 1, 2);
-      const dragDpr = () => Math.min(window.devicePixelRatio || 1, 1.05);
-      const spinDpr = () => Math.min(window.devicePixelRatio || 1, 1.25);
-      renderer.setPixelRatio(fullDpr());
+      // Cap static DPR at 1.5 (cuts 4K/2x fragment cost by 44% with razor-sharp retina clarity & anti-TDR safety)
+      const fullDpr = () => Math.min(window.devicePixelRatio || 1, slowGpuModeRef.current ? 1.0 : 1.5);
+      const dragDpr = () => Math.min(window.devicePixelRatio || 1, 1.0);
+      const spinDpr = () => Math.min(window.devicePixelRatio || 1, 1.15);
+      renderer.setPixelRatio(dragDpr());
       renderer.setSize(w0, h0);
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.06;
@@ -1402,10 +1472,11 @@ export const JewelryViewport3D = React.forwardRef<ViewportHandle, JewelryViewpor
           settleTimerRef.current = null;
         }
         interactiveQualityRef.current = interactive;
+        const staticBounces = slowGpuModeRef.current ? 5 : 7;
         for (const item of studioCubeMatsRef.current) {
           const u = item.mat.uniforms;
           if (u?.uInteractiveMode) u.uInteractiveMode.value = interactive ? 1.0 : 0.0;
-          if (u?.uMaxBounces) u.uMaxBounces.value = interactive ? 4 : 7;
+          if (u?.uMaxBounces) u.uMaxBounces.value = interactive ? 3 : staticBounces;
         }
         const desiredDpr = targetDpr ?? (interactive ? dragDpr() : fullDpr());
         if (Math.abs(renderer.getPixelRatio() - desiredDpr) > 0.04) {
@@ -1493,6 +1564,12 @@ export const JewelryViewport3D = React.forwardRef<ViewportHandle, JewelryViewpor
           renderFrame(renderer, camera);
           const drawMs = performance.now() - tDraw0;
 
+          // Anti-TDR safety circuit breaker: if a non-compile static settle frame exceeds 600 ms,
+          // cap future settle frames to 5 bounces @ 1.0x DPR so slow/integrated GPUs never stall Windows!
+          if (!interactiveQualityRef.current && frameCount > 2 && drawMs > 600) {
+            slowGpuModeRef.current = true;
+          }
+
           frameCount += 1;
           if (lastTickTs > 0) {
             const dt = nowTs - lastTickTs;
@@ -1507,7 +1584,7 @@ export const JewelryViewport3D = React.forwardRef<ViewportHandle, JewelryViewpor
             avgFrameMs: Number(avgFrameMs.toFixed(2)),
             lastDrawMs: Number(drawMs.toFixed(2)),
             interactiveMode: interactiveQualityRef.current,
-            maxBounces: interactiveQualityRef.current ? 4 : 7,
+            maxBounces: interactiveQualityRef.current ? 3 : (slowGpuModeRef.current ? 5 : 7),
             dpr: Number(renderer.getPixelRatio().toFixed(2)),
             autoRotate: autoRotateRef.current,
             frameCount,
@@ -1537,7 +1614,22 @@ export const JewelryViewport3D = React.forwardRef<ViewportHandle, JewelryViewpor
           scheduleSettle(180);
         }
       };
+      const onContextLost = (e: Event) => {
+        e.preventDefault();
+        slowGpuModeRef.current = true;
+        if (rafIdRef.current) {
+          cancelAnimationFrame(rafIdRef.current);
+          rafIdRef.current = 0;
+        }
+      };
+      const onContextRestored = () => {
+        setInteractiveQuality(true, 1.0);
+        scheduleRender();
+        scheduleSettle(300);
+      };
       renderer.domElement.addEventListener('wheel', onWheel, { passive: true });
+      renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
+      renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
 
       controls.addEventListener('start', () => {
         camGoalRef.current = null;
@@ -1588,11 +1680,15 @@ export const JewelryViewport3D = React.forwardRef<ViewportHandle, JewelryViewpor
           settleTimerRef.current = null;
         }
         renderer.domElement.removeEventListener('wheel', onWheel);
+        renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+        renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
         ro.disconnect();
         studioCubeMatsRef.current = [];
-        disposeMaterialSet(activeFinishedMatsRef.current);
+        activeMetalMatRef.current?.dispose();
+        activeMetalMatRef.current = null;
+        disposeMaterialSet(activeGemMatsRef.current);
         disposeMaterialSet(activeCastingMatsRef.current);
-        activeFinishedMatsRef.current = [];
+        activeGemMatsRef.current = [];
         activeCastingMatsRef.current = [];
         for (const entry of finishedCacheRef.current.values()) {
           disposeObjectTree(entry.root, false);
@@ -1635,6 +1731,9 @@ export const JewelryViewport3D = React.forwardRef<ViewportHandle, JewelryViewpor
         }
 
         group.add(entry.root);
+        // Paint first frame in fast interactive mode (3 bounces @ 1x DPR) so D3D11 never stalls on load,
+        // then smoothly upgrade to full 7-band static settle 260ms later!
+        setInteractiveQualityRef.current(true, Math.min(window.devicePixelRatio || 1, 1.0));
         applyFinishedMaterials(entry.root, loadSeq, entry.url);
         setIsGlbLoading(false);
 
@@ -1658,6 +1757,9 @@ export const JewelryViewport3D = React.forwardRef<ViewportHandle, JewelryViewpor
 
         if (showDimsRef.current) updateProjectedDims(true);
         scheduleRenderRef.current();
+        if (!autoRotateRef.current && !isInteractingRef.current) {
+          scheduleSettleRef.current(260);
+        }
       };
 
       // Instant LRU cache hit (<2 ms!)
@@ -1804,14 +1906,33 @@ export const JewelryViewport3D = React.forwardRef<ViewportHandle, JewelryViewpor
       };
     }, [finishedGlbUrl, applyFinishedMaterials, updateProjectedDims]);
 
-    // 2. Instant Material / Optical Hot-Swap when gem, metal, finish, or report metadata changes!
-    //    Zero GLB reload, zero O(N²) plane re-extraction (<12 ms)!
+    // 2a. Gemstone-only hot-swap (keeps compiled WebGLProgram warm, zero GLB reload!)
     useEffect(() => {
       const root = finishedRootRef.current;
       const url = activeFinishedUrlRef.current;
       if (!root || !url) return;
+      setInteractiveQualityRef.current(true, Math.min(window.devicePixelRatio || 1, 1.0));
       applyFinishedMaterials(root, finishedLoadSeqRef.current, url);
-    }, [mainGem, metal, metalFinish, gemstones, activeSku, jobId, report, spec?.name_zh, applyFinishedMaterials]);
+      if (!autoRotateRef.current && !isInteractingRef.current) {
+        scheduleSettleRef.current(220);
+      }
+    }, [mainGem, gemstones, applyFinishedMaterials]);
+
+    // 2b. Metal-only hot-swap (ZERO touch to gemstone ShaderMaterials!)
+    useEffect(() => {
+      const root = finishedRootRef.current;
+      const url = activeFinishedUrlRef.current;
+      if (!root || !url) return;
+      applyMetalMaterialOnly(root);
+      publishCommittedMeta(finishedLoadSeqRef.current, url);
+    }, [metal, metalFinish, applyMetalMaterialOnly, publishCommittedMeta]);
+
+    // 2c. Metadata-only sync (ZERO GPU / shader work when SKU, jobId, report, or name updates!)
+    useEffect(() => {
+      const url = activeFinishedUrlRef.current;
+      if (!url) return;
+      publishCommittedMeta(finishedLoadSeqRef.current, url);
+    }, [activeSku, jobId, report, spec?.name_zh, publishCommittedMeta]);
 
     // 3. Load & cache casting GLB geometry ONLY when `castingGlbUrl` changes
     useEffect(() => {

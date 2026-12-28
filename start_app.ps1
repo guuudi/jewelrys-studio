@@ -38,6 +38,14 @@ if (-not (Test-Path $vpy)) {
     throw "Project venv not found at $vpy. See README.md for zero-C-drive setup instructions."
 }
 
+# Detect if an older server is already bound to $Port so users never hit stale JS bundles
+$existingConn = Get-NetTCPConnection -LocalAddress $BindHost -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($existingConn) {
+    $ownerProc = Get-Process -Id $existingConn.OwningProcess -ErrorAction SilentlyContinue
+    Write-Host "[WARN] Port $Port is already occupied by PID $($existingConn.OwningProcess) ($($ownerProc.ProcessName))." -ForegroundColor Yellow
+    Write-Host "       Please stop the old window (Ctrl+C) or run with -Port $($Port + 1) so you load the latest build." -ForegroundColor Yellow
+}
+
 Write-Host "Starting MeetJewelry Studio v4 Workbench at http://$BindHost`:$Port ..." -ForegroundColor Cyan
 Push-Location (Join-Path $proj 'backend')
 try {

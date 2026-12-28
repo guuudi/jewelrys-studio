@@ -70,6 +70,15 @@ app.add_middleware(
 )
 
 
+@app.middleware("http")
+async def _no_cache_index_html(request, call_next):
+    response = await call_next(request)
+    if request.url.path in ("/", "/index.html"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        response.headers["Pragma"] = "no-cache"
+    return response
+
+
 def _canonicalize_spec(spec: RingSpec) -> RingSpec:
     """
     Coerce JSON-roundtripped numeric fields back to exact Python float/int types
