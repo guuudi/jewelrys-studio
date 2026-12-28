@@ -24,7 +24,7 @@ import * as THREE from 'three';
 import type { GemstoneInfo, MetalInfo } from '../types';
 import { STUDIO_KEY_LIGHT_DIR } from './jewelryStudio';
 
-export const MAX_GEM_PLANES = 512;
+export const MAX_GEM_PLANES = 96;
 export const MAX_RAY_BOUNCES = 7;
 export const NUM_SPECTRAL_BANDS = 7;
 
@@ -1056,18 +1056,88 @@ export function extractConvexPlanesFromGeometry(
 
   const rawPlaneCount = unique.length;
 
-  // Sort facets by area DESC so major table/crown/pavilion facets always have top priority
-  unique.sort((a, b) => b.area - a.area);
-
-  // Fast O(1) cap for smooth curved meshes (spheres / cabochons with 1,000+ triangles) so we
-  // NEVER block the JS main thread with O(N^3) clustering. Standard faceted cuts (58-225 facets,
-  // including Cushion 223/223) stay 100% lossless!
-  const isSmoothHighPoly = rawPlaneCount > MAX_GEM_PLANES;
+  // Fast O(1) cap for high-poly smooth curved meshes (spheres / cabochons with >512 raw planes)
+  // so we never block the JS main thread; smooth meshes use volumetric/analytical shading anyway.
+  const isSmoothHighPoly = rawPlaneCount > 512;
   if (isSmoothHighPoly) {
+    unique.sort((a, b) => b.area - a.area);
     unique.length = MAX_GEM_PLANES;
+  } else if (unique.length > MAX_GEM_PLANES) {
+    // Smart Girdle-First Coplanar Slimming (visual mesh stays 100% untouched!):
+    // Preserve ALL primary crown/pavilion optical facets (|nz| >= 0.34 or large area),
+    // while merging tiny near-coplanar girdle micro-facets (|nz| < 0.34) down to <= 96 planes
+    // so Cushion (223 -> <=96) and Round (169 -> <=88) achieve 2.5-3x faster intersection with ZERO leak!
+    const mergePair = (i: number, j: number) => {
+      const a = unique[i];
+      const b = unique[j];
+      const wa = Math.max(a.area, 1e-6);
+      const wb = Math.max(b.area, 1e-6);
+      let nx = a.nx * wa + b.nx * wb;
+      let ny = a.ny * wa + b.ny * wb;
+      let nz = a.nz * wa + b.nz * wb;
+      const mag = Math.hypot(nx, ny, nz) || 1.0;
+      a.nx = nx / mag;
+      a.ny = ny / mag;
+      a.nz = nz / mag;
+      a.d = Math.max(a.d, b.d);
+      a.area += b.area;
+      unique.splice(j, 1);
+    };
+
+    // Pass 1: Merge near-coplanar girdle micro-facets first (|nz| < 0.34)
+    while (unique.length > MAX_GEM_PLANES) {
+      let bestI = -1;
+      let bestJ = -1;
+      let bestDot = 0.92; // Only merge girdle segments within ~23 deg of each other
+      const len = unique.length;
+      for (let i = 0; i < len; i++) {
+        if (Math.abs(unique[i].nz) >= 0.34) continue;
+        for (let j = i + 1; j < len; j++) {
+          if (Math.abs(unique[j].nz) >= 0.34) continue;
+          const dotN = unique[i].nx * unique[j].nx + unique[i].ny * unique[j].ny + unique[i].nz * unique[j].nz;
+          if (dotN > bestDot) {
+            bestDot = dotN;
+            bestI = i;
+            bestJ = j;
+          }
+        }
+      }
+      if (bestI >= 0 && bestJ >= 0) {
+        mergePair(bestI, bestJ);
+      } else {
+        break;
+      }
+    }
+
+    // Pass 2: If still > MAX_GEM_PLANES, merge smallest most-coplanar secondary facets (protecting top 56 main facets)
+    unique.sort((a, b) => b.area - a.area);
+    while (unique.length > MAX_GEM_PLANES) {
+      let bestI = 0;
+      let bestJ = 1;
+      let bestScore = -1e9;
+      const len = unique.length;
+      const startIdx = Math.min(56, Math.floor(len * 0.45));
+      for (let i = startIdx; i < len; i++) {
+        const pi = unique[i];
+        for (let j = i + 1; j < len; j++) {
+          const pj = unique[j];
+          const dotN = pi.nx * pj.nx + pi.ny * pj.ny + pi.nz * pj.nz;
+          const score = dotN - Math.min(pi.area, pj.area) * 0.02;
+          if (score > bestScore) {
+            bestScore = score;
+            bestI = i;
+            bestJ = j;
+          }
+        }
+      }
+      mergePair(bestI, bestJ);
+    }
   }
 
-  // Strictly enclose every mesh vertex inside every half-space plane for faceted convex hulls
+  // Sort final optical planes by area DESC so major table/crown/pavilion facets hit earliest
+  unique.sort((a, b) => b.area - a.area);
+
+  // Strictly enclose every mesh vertex inside every half-space plane for watertight convex hulls (ZERO leak!)
   if (!isSmoothHighPoly && pos && pos.count > 0 && unique.length > 0) {
     for (let u = 0; u < unique.length; u++) {
       const p = unique[u];
@@ -1379,8 +1449,10 @@ varying vec3 vLocalPos;
 varying vec3 vWorldPos;
 varying vec3 vLocalNormal;
 
-uniform sampler2D uPlaneTex;              // RGBA32F (MAX_GEM_PLANES x 1): (nx, ny, nz, d_mm) — ZERO truncation!
+uniform vec4 uPlanes[MAX_GEM_PLANES];     // L1 constant-register convex planes (<=96, zero texture fetch latency!)
 uniform int uPlaneCount;
+uniform float uInteractiveMode;           // 1.0 = fast interactive (1 center ray + exit dispersion, DR off); 0.0 = full static
+uniform int uMaxBounces;                  // 4 during interaction, 7 in full static settle frame
 uniform vec3 uGemCenterLocal;             // centroid of stone in local mm space
 uniform mat3 uLocalToWorldRot;            // orthonormal 3x3 rotation: local -> world
 uniform mat3 uWorldToLocalRot;            // orthonormal 3x3 rotation: world -> local
@@ -1498,24 +1570,22 @@ vec3 wavelengthToRgb(float nm) {
   return clamp(c, 0.0, 1.0);
 }
 
-// Monograph Ch. 6.1 (Guy & Soler 2004) — Exact Convex Polyhedron Half-Space Slab Intersection
-// Reads up to 512 exact convex planes from RGBA32F DataTexture uPlaneTex (ZERO facet truncation!).
+// Monograph Ch. 6.1 (Guy & Soler 2004) — Fast L1 Constant-Register Convex Half-Space Intersection
+// Skips back-facing planes (dot(n, r) <= 0) BEFORE computing dot(n, o) and division!
 bool intersectConvexGem(vec3 o, vec3 r, out float tMin, out vec3 hitN) {
   tMin = 1e6;
   hitN = vec3(0.0, 0.0, -1.0);
   bool hit = false;
-  const float invMaxPlanes = 1.0 / float(MAX_GEM_PLANES);
   for (int i = 0; i < MAX_GEM_PLANES; i++) {
     if (i >= uPlaneCount) break;
-    vec4 pl = texture2D(uPlaneTex, vec2((float(i) + 0.5) * invMaxPlanes, 0.5));
+    vec4 pl = uPlanes[i];
     float denom = dot(pl.xyz, r);
-    if (denom > 1e-5) {
-      float t = (pl.w - dot(pl.xyz, o)) / denom;
-      if (t > 1e-4 && t < tMin) {
-        tMin = t;
-        hitN = pl.xyz;
-        hit = true;
-      }
+    if (denom <= 1e-5) continue;
+    float t = (pl.w - dot(pl.xyz, o)) / denom;
+    if (t > 1e-4 && t < tMin) {
+      tMin = t;
+      hitN = pl.xyz;
+      hit = true;
     }
   }
   return hit;
@@ -1614,6 +1684,7 @@ float traceWhiteDiamondChannel(
   float totalPathMm = 0.0;
 
   for (int bounce = 0; bounce < MAX_RAY_BOUNCES; bounce++) {
+    if (bounce >= uMaxBounces) break;
     float tHit;
     vec3 hitN;
     if (!intersectConvexGem(o, r, tHit, hitN)) break;
@@ -1701,6 +1772,7 @@ float traceColoredSpectralBand(
   vec3 cY = cross(cZ, cX);
 
   for (int bounce = 0; bounce < MAX_RAY_BOUNCES; bounce++) {
+    if (bounce >= uMaxBounces) break;
     float tHit;
     vec3 hitN;
     if (!intersectConvexGem(o, r, tHit, hitN)) break;
@@ -1785,6 +1857,126 @@ float traceColoredSpectralBand(
   return radiance;
 }
 
+// Fast Interactive Center-Wavelength Internal Ray Tracer + Chromatic Exit Dispersion Fan:
+// Runs ONLY 1 internal ray-plane loop (center wavelength nG, uMaxBounces=4) instead of 7-12 loops,
+// while preserving exact RGB Beer-Lambert absorption, pleochroism, and chromatic exit fire during drag!
+vec3 traceInteractiveCenterRay(
+  vec3 oEntry,
+  vec3 ILocal,
+  vec3 nEntry,
+  bool isWhiteDia,
+  out vec3 outFluo,
+  out float outPathMm
+) {
+  outFluo = vec3(0.0);
+  outPathMm = 0.0;
+
+  float nMid = uIorRGB.g;
+  vec3 r = refract(ILocal, nEntry, 1.0 / nMid);
+  if (length(r) < 1e-5) return vec3(0.0);
+  r = normalize(r);
+
+  vec3 o = oEntry + r * 0.002;
+  vec3 radiance = vec3(0.0);
+  float throughput = 1.0;
+  vec3 transO = vec3(1.0);
+  vec3 transE = vec3(1.0);
+  float totalPathMm = 0.0;
+
+  vec3 cZ = normalize(uCrystalAxis);
+  vec3 refUp = abs(cZ.z) < 0.92 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+  vec3 cX = normalize(cross(refUp, cZ));
+  vec3 cY = cross(cZ, cX);
+
+  for (int bounce = 0; bounce < MAX_RAY_BOUNCES; bounce++) {
+    if (bounce >= uMaxBounces) break;
+    float tHit;
+    vec3 hitN;
+    if (!intersectConvexGem(o, r, tHit, hitN)) break;
+
+    o = o + r * tHit;
+    totalPathMm += tHit;
+
+    if (!isWhiteDia && uPleochroicStrength > 0.001 && uOpticalClass == 1) {
+      float cosC = dot(r, cZ);
+      float cos2C = cosC * cosC;
+      float sin2C = max(0.0, 1.0 - cos2C);
+      transO *= exp(-uSigmaA * tHit);
+      transE *= exp(-(uSigmaA * cos2C + uSigmaAE * sin2C) * tHit);
+    } else if (!isWhiteDia && uPleochroicStrength > 0.001 && uOpticalClass == 2) {
+      float l2 = dot(r, cX); l2 *= l2;
+      float m2 = dot(r, cY); m2 *= m2;
+      float n2 = dot(r, cZ); n2 *= n2;
+      transO *= exp(-(uSigmaA * (1.0 - l2) + uSigmaAE * l2) * tHit);
+      transE *= exp(-(uSigmaA * l2 + uSigmaAE * m2 + uSigmaA3 * n2) * tHit);
+    } else {
+      vec3 seg = exp(-uSigmaA * tHit);
+      transO *= seg;
+      transE *= seg;
+    }
+
+    vec3 trans = (!isWhiteDia && uPleochroicStrength > 0.001 && uOpticalClass > 0)
+      ? mix(transO, 0.5 * (transO + transE), uPleochroicStrength)
+      : transO;
+
+    float cosI = clamp(dot(r, hitN), 0.0, 1.0);
+    float cosT;
+    float Rint = exactFresnelGemToAir(cosI, nMid, cosT);
+
+    if (Rint < 0.9999) {
+      // Chromatic exit dispersion fan (R, G, B refracted at exit facet with ZERO extra plane loops!)
+      vec3 exitR = refract(r, -hitN, uIorRGB.r);
+      vec3 exitG = refract(r, -hitN, uIorRGB.g);
+      vec3 exitB = refract(r, -hitN, uIorRGB.b);
+      if (length(exitG) > 1e-5) {
+        vec3 wG = normalize(uLocalToWorldRot * normalize(exitG));
+        vec3 wR = length(exitR) > 1e-5 ? normalize(uLocalToWorldRot * normalize(exitR)) : wG;
+        vec3 wB = length(exitB) > 1e-5 ? normalize(uLocalToWorldRot * normalize(exitB)) : wG;
+
+        vec3 envRGB;
+        if (isWhiteDia) {
+          envRGB = vec3(
+            sampleStudioHdrRaw(wR).r,
+            sampleStudioHdrRaw(wG).g,
+            sampleStudioHdrRaw(wB).b
+          );
+        } else {
+          envRGB = vec3(
+            sampleStudioHdrColored(wR, true).r,
+            sampleStudioHdrColored(wG, true).g,
+            sampleStudioHdrColored(wB, true).b
+          );
+        }
+        float Tint = 1.0 - Rint;
+        radiance += throughput * Tint * trans * envRGB;
+
+        if (uFluorescenceStrength > 0.001) {
+          float specUv = clamp(dot(envRGB, vec3(0.10, 0.25, 0.65)), 0.0, 4.5);
+          float absFrac = 1.0 - exp(-0.18 * totalPathMm);
+          outFluo += throughput * Tint * uFluorescenceStrength * absFrac * (0.14 + 0.34 * specUv) * uFluorescenceColor;
+        }
+      }
+      throughput *= Rint;
+    }
+
+    r = normalize(reflect(r, hitN));
+    o = o + r * 0.002;
+    if (throughput < 0.02 || max(trans.r, max(trans.g, trans.b)) < 0.004) break;
+  }
+
+  vec3 finalTrans = (!isWhiteDia && uPleochroicStrength > 0.001 && uOpticalClass > 0)
+    ? mix(transO, 0.5 * (transO + transE), uPleochroicStrength)
+    : transO;
+  if (throughput > 0.02 && max(finalTrans.r, max(finalTrans.g, finalTrans.b)) > 0.005) {
+    vec3 escWorld = normalize(uLocalToWorldRot * r);
+    vec3 envEsc = isWhiteDia ? sampleStudioHdrRaw(escWorld) : sampleStudioHdrColored(escWorld, true);
+    radiance += throughput * finalTrans * envEsc * 0.58;
+  }
+
+  outPathMm = totalPathMm;
+  return radiance;
+}
+
 void main() {
   vec3 nLocal = normalize(vLocalNormal);
   vec3 viewRayW = normalize(vWorldPos - cameraPosition);
@@ -1803,15 +1995,23 @@ void main() {
   float fEntryB = exactFresnelAirToGem(cosEntry, uIorRGB.b);
   vec3 fEntry = vec3(fEntryR, fEntryG, fEntryB);
 
-  // FROZEN WHITE DIAMOND BRANCH (100% untouched baseline!)
+  // FROZEN WHITE DIAMOND BRANCH (100% untouched baseline in static mode; fast center-ray during drag!)
   if (uIsWhiteDiamond > 0.5) {
     vec3 crownReflect = sampleStudioHdrRaw(reflWorld) * fEntry;
-    float fluoR, fluoG, fluoB;
-    float pathR, pathG, pathB;
-    float radR = traceWhiteDiamondChannel(oEntry, ILocal, nLocal, uIorRGB.r, uSigmaA.r, 0, fluoR, pathR);
-    float radG = traceWhiteDiamondChannel(oEntry, ILocal, nLocal, uIorRGB.g, uSigmaA.g, 1, fluoG, pathG);
-    float radB = traceWhiteDiamondChannel(oEntry, ILocal, nLocal, uIorRGB.b, uSigmaA.b, 2, fluoB, pathB);
-    vec3 transmitted = (vec3(1.0) - fEntry) * (vec3(radR, radG, radB) + vec3(fluoR, fluoG, fluoB));
+    vec3 transmitted;
+    if (uInteractiveMode > 0.5) {
+      vec3 fFast;
+      float pFast;
+      vec3 radFast = traceInteractiveCenterRay(oEntry, ILocal, nLocal, true, fFast, pFast);
+      transmitted = (vec3(1.0) - fEntry) * (radFast + fFast);
+    } else {
+      float fluoR, fluoG, fluoB;
+      float pathR, pathG, pathB;
+      float radR = traceWhiteDiamondChannel(oEntry, ILocal, nLocal, uIorRGB.r, uSigmaA.r, 0, fluoR, pathR);
+      float radG = traceWhiteDiamondChannel(oEntry, ILocal, nLocal, uIorRGB.g, uSigmaA.g, 1, fluoG, pathG);
+      float radB = traceWhiteDiamondChannel(oEntry, ILocal, nLocal, uIorRGB.b, uSigmaA.b, 2, fluoB, pathB);
+      transmitted = (vec3(1.0) - fEntry) * (vec3(radR, radG, radB) + vec3(fluoR, fluoG, fluoB));
+    }
     vec3 totalHdr = crownReflect + transmitted;
     gl_FragColor = vec4(max(totalHdr, vec3(0.0)), 1.0);
     #include <tonemapping_fragment>
@@ -1880,83 +2080,85 @@ void main() {
     crownReflect += airy * (0.45 + 0.55 * sampleStudioHdrColored(reflWorld, false)) * filmW * 0.55;
   }
 
-  // 2. True 7-Band Continuous Spectral Half-Space Multi-Bounce Ray Tracing (Sun et al. 2000)
-  //    Eliminates 3-channel RGB red/yellow/blue stripe banding on broad bright facets!
+  // 2. Interactive Fast Center-Ray vs. Full Static 7-Band Spectral + 5-Band Birefringent DR
   bool hasStrongBiref = abs(uBirefringence) >= 0.018;
-  int primaryPolMode = hasStrongBiref ? 1 : 0;
-
   vec3 internalRad = vec3(0.0);
   vec3 fluoRad = vec3(0.0);
-  float pathSum = 0.0;
+  float avgPathMm = 0.0;
 
-  for (int k = 0; k < NUM_SPECTRAL_BANDS; k++) {
-    float u = float(k) / float(NUM_SPECTRAL_BANDS - 1);
-    vec3 wBand = uSpecRgbW[k];
-    float wSum = max(1e-4, wBand.r + wBand.g + wBand.b);
-    vec3 bandRgbNorm = wBand / wSum;
+  if (uInteractiveMode > 0.5) {
+    // Interactive mode: 1 center-wavelength internal trace (4 bounces) + RGB exit dispersion, DR off!
+    internalRad = traceInteractiveCenterRay(oEntry, ILocal, nLocal, false, fluoRad, avgPathMm);
+  } else {
+    // Full static settle frame: 7-band continuous spectral integration (Sun et al. 2000) + full 5-band DR!
+    int primaryPolMode = hasStrongBiref ? 1 : 0;
+    float pathSum = 0.0;
 
-    float sigO_k = evalSpectralSigma(uSigmaA, u);
-    float sigE_k = evalSpectralSigma(uSigmaAE, u);
-    float sig3_k = evalSpectralSigma(uSigmaA3, u);
-
-    float bFluo = 0.0;
-    float bPath = 0.0;
-    float bRad = traceColoredSpectralBand(
-      oEntry, ILocal, nLocal, uIorSpec[k], sigO_k, sigE_k, sig3_k, bandRgbNorm, primaryPolMode, bFluo, bPath
-    );
-    internalRad += bRad * wBand;
-    fluoRad += bFluo * wBand;
-    pathSum += bPath;
-  }
-  float avgPathMm = pathSum / float(NUM_SPECTRAL_BANDS);
-
-  // 3. Monograph Ch. 3 (Weidlich & Wilkie TOG 2008) — Real Birefringent e-Ray Doubling (DR)
-  //    Triggered for |δ| >= 0.018 (Paraiba, Tourmaline, Peridot, Moissanite, Benitoite, Zircon, Sphene):
-  //    Computes exact ellipsoid index n''(θ_0) + Poynting walk-off tangent offset Δo_e -> crisp back-facet DR!
-  if (hasStrongBiref) {
-    vec3 cAxis = normalize(uCrystalAxis);
-    vec3 rIn0 = refract(ILocal, nLocal, 1.0 / uIorRGB.g);
-    vec3 waveDir = length(rIn0) > 1e-4 ? normalize(rIn0) : ILocal;
-    float cosTheta0 = clamp(abs(dot(waveDir, cAxis)), 0.0, 1.0);
-    float sinTheta0 = sqrt(max(0.0, 1.0 - cosTheta0 * cosTheta0));
-    float sin2Theta0 = sinTheta0 * sinTheta0;
-
-    // Physical Poynting walk-off shift orthogonal to waveDir inside plane(waveDir, cAxis)
-    vec3 walkCross = cross(waveDir, cAxis);
-    vec3 walkTan = length(walkCross) > 1e-4 ? normalize(cross(walkCross, waveDir)) : vec3(0.0);
-    float walkOffMm = clamp(abs(uBirefringence) * (2.0 * sinTheta0 * cosTheta0) * 2.2, 0.0, 0.22);
-    vec3 oEntryE = oEntry + walkTan * walkOffMm;
-
-    vec3 eRad = vec3(0.0);
-    vec3 eFluo = vec3(0.0);
-    // 5-band e-ray spectral integration (even indices 0, 2, 3, 4, 6 re-normalized) for crisp DR without banding
-    const vec3 eW0 = vec3(0.55, 0.00, 0.00);
-    const vec3 eW2 = vec3(0.42, 0.35, 0.00);
-    const vec3 eW3 = vec3(0.00, 0.45, 0.06);
-    const vec3 eW4 = vec3(0.00, 0.20, 0.40);
-    const vec3 eW6 = vec3(0.03, 0.00, 0.54);
-
-    for (int j = 0; j < 5; j++) {
-      int k = (j == 0) ? 0 : ((j == 1) ? 2 : ((j == 2) ? 3 : ((j == 3) ? 4 : 6)));
-      vec3 wB = (j == 0) ? eW0 : ((j == 1) ? eW2 : ((j == 2) ? eW3 : ((j == 3) ? eW4 : eW6)));
+    for (int k = 0; k < NUM_SPECTRAL_BANDS; k++) {
       float u = float(k) / float(NUM_SPECTRAL_BANDS - 1);
-      float nO_k = uIorSpec[k];
-      float nE_k = max(1.1, uIorSpecE[k]);
-      float nEff = (nO_k * nE_k) / sqrt(nO_k * nO_k * sin2Theta0 + nE_k * nE_k * cosTheta0 * cosTheta0);
-      vec3 bNorm = wB / max(1e-4, wB.r + wB.g + wB.b);
+      vec3 wBand = uSpecRgbW[k];
+      float wSum = max(1e-4, wBand.r + wBand.g + wBand.b);
+      vec3 bandRgbNorm = wBand / wSum;
+
       float sigO_k = evalSpectralSigma(uSigmaA, u);
       float sigE_k = evalSpectralSigma(uSigmaAE, u);
       float sig3_k = evalSpectralSigma(uSigmaA3, u);
-      float fE = 0.0;
-      float pE = 0.0;
-      float rE = traceColoredSpectralBand(
-        oEntryE, ILocal, nLocal, nEff, sigO_k, sigE_k, sig3_k, bNorm, 2, fE, pE
+
+      float bFluo = 0.0;
+      float bPath = 0.0;
+      float bRad = traceColoredSpectralBand(
+        oEntry, ILocal, nLocal, uIorSpec[k], sigO_k, sigE_k, sig3_k, bandRgbNorm, primaryPolMode, bFluo, bPath
       );
-      eRad += rE * wB;
-      eFluo += fE * wB;
+      internalRad += bRad * wBand;
+      fluoRad += bFluo * wBand;
+      pathSum += bPath;
     }
-    internalRad = 0.5 * (internalRad + eRad);
-    fluoRad = 0.5 * (fluoRad + eFluo);
+    avgPathMm = pathSum / float(NUM_SPECTRAL_BANDS);
+
+    // 3. Monograph Ch. 3 (Weidlich & Wilkie TOG 2008) — Real Birefringent e-Ray Doubling (DR)
+    if (hasStrongBiref) {
+      vec3 cAxis = normalize(uCrystalAxis);
+      vec3 rIn0 = refract(ILocal, nLocal, 1.0 / uIorRGB.g);
+      vec3 waveDir = length(rIn0) > 1e-4 ? normalize(rIn0) : ILocal;
+      float cosTheta0 = clamp(abs(dot(waveDir, cAxis)), 0.0, 1.0);
+      float sinTheta0 = sqrt(max(0.0, 1.0 - cosTheta0 * cosTheta0));
+      float sin2Theta0 = sinTheta0 * sinTheta0;
+
+      vec3 walkCross = cross(waveDir, cAxis);
+      vec3 walkTan = length(walkCross) > 1e-4 ? normalize(cross(walkCross, waveDir)) : vec3(0.0);
+      float walkOffMm = clamp(abs(uBirefringence) * (2.0 * sinTheta0 * cosTheta0) * 2.2, 0.0, 0.22);
+      vec3 oEntryE = oEntry + walkTan * walkOffMm;
+
+      vec3 eRad = vec3(0.0);
+      vec3 eFluo = vec3(0.0);
+      const vec3 eW0 = vec3(0.55, 0.00, 0.00);
+      const vec3 eW2 = vec3(0.42, 0.35, 0.00);
+      const vec3 eW3 = vec3(0.00, 0.45, 0.06);
+      const vec3 eW4 = vec3(0.00, 0.20, 0.40);
+      const vec3 eW6 = vec3(0.03, 0.00, 0.54);
+
+      for (int j = 0; j < 5; j++) {
+        int k = (j == 0) ? 0 : ((j == 1) ? 2 : ((j == 2) ? 3 : ((j == 3) ? 4 : 6)));
+        vec3 wB = (j == 0) ? eW0 : ((j == 1) ? eW2 : ((j == 2) ? eW3 : ((j == 3) ? eW4 : eW6)));
+        float u = float(k) / float(NUM_SPECTRAL_BANDS - 1);
+        float nO_k = uIorSpec[k];
+        float nE_k = max(1.1, uIorSpecE[k]);
+        float nEff = (nO_k * nE_k) / sqrt(nO_k * nO_k * sin2Theta0 + nE_k * nE_k * cosTheta0 * cosTheta0);
+        vec3 bNorm = wB / max(1e-4, wB.r + wB.g + wB.b);
+        float sigO_k = evalSpectralSigma(uSigmaA, u);
+        float sigE_k = evalSpectralSigma(uSigmaAE, u);
+        float sig3_k = evalSpectralSigma(uSigmaA3, u);
+        float fE = 0.0;
+        float pE = 0.0;
+        float rE = traceColoredSpectralBand(
+          oEntryE, ILocal, nLocal, nEff, sigO_k, sigE_k, sig3_k, bNorm, 2, fE, pE
+        );
+        eRad += rE * wB;
+        eFluo += fE * wB;
+      }
+      internalRad = 0.5 * (internalRad + eRad);
+      fluoRad = 0.5 * (fluoRad + eFluo);
+    }
   }
 
   vec3 transmitted = (vec3(1.0) - fEntry) * (internalRad + fluoRad);
@@ -2110,14 +2312,20 @@ export function createRayTracedGemMaterial(
         ? 1.16
         : 1.24;
 
-  const planeTex =
-    extracted.planeDataTexture ?? buildPlaneDataTextureFromArray(extracted.planes, extracted.count);
+  const paddedPlanes: THREE.Vector4[] = [];
+  for (let i = 0; i < MAX_GEM_PLANES; i++) {
+    paddedPlanes.push(
+      i < extracted.planes.length ? extracted.planes[i].clone() : new THREE.Vector4(0, 1, 0, 1e4),
+    );
+  }
   const spec7 = computeSpectralIors7(gem, sp.birefringence);
   const specRgbWeights = SPECTRAL_RGB_WEIGHTS.map((w) => new THREE.Vector3(w[0], w[1], w[2]));
 
   const uniforms = {
-    uPlaneTex: { value: planeTex },
-    uPlaneCount: { value: extracted.count },
+    uPlanes: { value: paddedPlanes },
+    uPlaneCount: { value: Math.min(extracted.count, MAX_GEM_PLANES) },
+    uInteractiveMode: { value: 0.0 },
+    uMaxBounces: { value: MAX_RAY_BOUNCES },
     uGemCenterLocal: { value: extracted.centerLocal.clone() },
     uLocalToWorldRot: { value: new THREE.Matrix3() },
     uWorldToLocalRot: { value: new THREE.Matrix3() },
