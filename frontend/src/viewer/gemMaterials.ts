@@ -1934,17 +1934,16 @@ vec3 traceInteractiveCenterRay(
         vec3 wG = normalize(uLocalToWorldRot * normalize(exitG));
         vec3 envRGB;
         if (bounce == 0) {
-          // Single chromatic dispersion split on primary exit (matches static studio tent & fire!)
+          // Single chromatic dispersion split on primary exit using the SAME sampleStudioHdrColored
+          // as static mode (eliminates any R/B tent-fill darkening relative to G!)
           vec3 exitR = refract(r, -hitN, uIorRGB.r);
           vec3 exitB = refract(r, -hitN, uIorRGB.b);
           vec3 wR = length(exitR) > 1e-5 ? normalize(uLocalToWorldRot * normalize(exitR)) : wG;
           vec3 wB = length(exitB) > 1e-5 ? normalize(uLocalToWorldRot * normalize(exitB)) : wG;
-          vec3 baseEnv = sampleStudioHdrColored(wG, true);
-          float dispMix = isWhiteDia ? 0.62 : 0.45;
           envRGB = vec3(
-            mix(baseEnv.r, sampleStudioHdrRaw(wR).r, dispMix),
-            baseEnv.g,
-            mix(baseEnv.b, sampleStudioHdrRaw(wB).b, dispMix)
+            sampleStudioHdrColored(wR, true).r,
+            sampleStudioHdrColored(wG, true).g,
+            sampleStudioHdrColored(wB, true).b
           );
         } else {
           envRGB = sampleStudioHdrColored(wG, true);
