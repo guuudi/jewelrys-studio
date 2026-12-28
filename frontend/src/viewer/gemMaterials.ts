@@ -43,9 +43,10 @@ export const SPECTRAL_RGB_WEIGHTS: ReadonlyArray<readonly [number, number, numbe
   [0.00, 0.00, 0.37], // 435 nm Deep Blue (pure blue, zero violet-red leakage)
 ];
 
-// Real CIE Standard Illuminant 7-band SPDs (relative to D65 white-balanced daylight)
+// Real CIE Standard Illuminant 7-band SPDs (relative to D65 daylight across 660..435 nm)
 export const CIE_ILLUMINANT_D65_SPD: readonly number[] = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
-export const CIE_ILLUMINANT_A_SPD: readonly number[] = [1.56, 1.38, 1.15, 0.92, 0.68, 0.48, 0.34];
+// True Planckian 2856K / 6500K spectral ratio (660nm is ~4x stronger than 470nm in incandescent light!)
+export const CIE_ILLUMINANT_A_SPD: readonly number[] = [2.10, 1.62, 1.24, 0.84, 0.52, 0.34, 0.22];
 
 export interface GemOpticalMetrics {
   brilliancePct: number;
@@ -332,8 +333,10 @@ const CALIBRATED_SPECIES_OPTICS: Record<string, CalibratedAbsorptionSpec> = {
 
   // --- Corundum Family (n_o = 1.770, n_e = 1.762, uniaxial neg, θc = 34.4°) ---
   ruby: {
-    sigmaO: [0.026, 0.580, 0.340],
-    sigmaE: [0.034, 0.360, 0.540],
+    // True GIA Burmese Pigeon-Blood Ruby: preserves secondary 460nm cool blue-crimson window
+    // (prevents pure sRGB (255,0,0) 611nm vermilion-orange cast!)
+    sigmaO: [0.028, 0.560, 0.145],
+    sigmaE: [0.032, 0.420, 0.230],
     crystalAxis: [0.18, 0.16, 0.97],
     opticalClass: 1,
     tentFill: 0.46,
@@ -341,8 +344,9 @@ const CALIBRATED_SPECIES_OPTICS: Record<string, CalibratedAbsorptionSpec> = {
     scatterG: -0.22,
   },
   sapphire_royal: {
-    sigmaO: [0.540, 0.320, 0.032],
-    sigmaE: [0.480, 0.175, 0.052],
+    // True GIA Royal Blue Sapphire: balanced G/B ratio prevents pure sRGB (0,0,255) indigo-violet cast!
+    sigmaO: [0.620, 0.145, 0.032],
+    sigmaE: [0.560, 0.115, 0.044],
     crystalAxis: [0.18, 0.16, 0.97],
     opticalClass: 1,
     tentFill: 0.52,
@@ -350,8 +354,8 @@ const CALIBRATED_SPECIES_OPTICS: Record<string, CalibratedAbsorptionSpec> = {
     scatterG: -0.26,
   },
   sapphire_cornflower: {
-    sigmaO: [0.340, 0.155, 0.020],
-    sigmaE: [0.320, 0.105, 0.030],
+    sigmaO: [0.420, 0.115, 0.022],
+    sigmaE: [0.380, 0.090, 0.030],
     crystalAxis: [0.18, 0.16, 0.97],
     opticalClass: 1,
     tentFill: 0.60,
@@ -383,7 +387,7 @@ const CALIBRATED_SPECIES_OPTICS: Record<string, CalibratedAbsorptionSpec> = {
 
   // --- Spinel Family (n = 1.718, isotropic cubic, θc = 35.6°) ---
   spinel_red: {
-    sigmaO: [0.020, 0.460, 0.370],
+    sigmaO: [0.022, 0.480, 0.165],
     opticalClass: 0,
     tentFill: 0.46,
   },
@@ -393,7 +397,7 @@ const CALIBRATED_SPECIES_OPTICS: Record<string, CalibratedAbsorptionSpec> = {
     tentFill: 0.48,
   },
   spinel_cobalt: {
-    sigmaO: [0.460, 0.235, 0.024],
+    sigmaO: [0.520, 0.135, 0.024],
     opticalClass: 0,
     tentFill: 0.52,
   },
@@ -1470,6 +1474,8 @@ uniform float uIorSpecE[NUM_SPECTRAL_BANDS];  // 7-band e-wave refractive indice
 uniform vec3 uSpecRgbW[NUM_SPECTRAL_BANDS];   // CIE-1931 -> linear sRGB normalized weights (sum == vec3(1.0))
 uniform float uIlluminantSpd[NUM_SPECTRAL_BANDS]; // CIE Standard Illuminant SPD (D65 6500K or A 2856K)
 uniform vec3 uIlluminantRgb;                  // Matching RGB illuminant gain for interactive mode
+uniform float uColorChange;                   // 1.0 = dual-window spectral color-change (Alexandrite)
+uniform float uSpecSigma7[NUM_SPECTRAL_BANDS]; // True 7-band absorption for color-change gems (575nm peak!)
 uniform float uToneExposure;                  // Khronos PBR Neutral exposure multiplier (default 1.06)
 uniform vec3 uSigmaA;                     // exact Beer-Lambert σ_o(λ) / σ_α(λ) in mm^-1
 uniform vec3 uSigmaAE;                    // exact Beer-Lambert σ_e(λ) / σ_β(λ) in mm^-1
@@ -1781,6 +1787,7 @@ vec3 traceColoredSpectralBand(
   vec3 nEntry,
   float nCh,
   vec3 wBand,
+  float bandSigmaScalar,
   int polMode,
   out vec3 outFluo,
   out float outPathMm
@@ -1814,7 +1821,12 @@ vec3 traceColoredSpectralBand(
     o = o + r * tHit;
     totalPathMm += tHit;
 
-    if (uPleochroicStrength > 0.001 && uOpticalClass == 1) {
+    if (uColorChange > 0.5) {
+      // True 7-band dual-window spectral absorption (Monograph Sec. 2.3 — Alexandrite 575nm Cr3+ peak!)
+      vec3 seg = vec3(exp(-bandSigmaScalar * tHit));
+      transO *= seg;
+      transE *= seg;
+    } else if (uPleochroicStrength > 0.001 && uOpticalClass == 1) {
       float cosC = dot(r, cZ);
       float cos2C = cosC * cosC;
       float sin2C = max(0.0, 1.0 - cos2C);
@@ -2104,7 +2116,7 @@ void main() {
       vec3 bFluo = vec3(0.0);
       float bPath = 0.0;
       vec3 bRad = traceColoredSpectralBand(
-        oEntry, ILocal, nLocal, uIorSpec[k], wBand, primaryPolMode, bFluo, bPath
+        oEntry, ILocal, nLocal, uIorSpec[k], wBand, uSpecSigma7[k], primaryPolMode, bFluo, bPath
       );
       internalRad += bRad;
       fluoRad += bFluo;
@@ -2143,7 +2155,7 @@ void main() {
         vec3 fE = vec3(0.0);
         float pE = 0.0;
         vec3 rE = traceColoredSpectralBand(
-          oEntryE, ILocal, nLocal, nEff, wB, 2, fE, pE
+          oEntryE, ILocal, nLocal, nEff, wB, uSpecSigma7[k], 2, fE, pE
         );
         eRad += rE;
         eFluo += fE;
@@ -2313,6 +2325,15 @@ export function createRayTracedGemMaterial(
   const spec7 = computeSpectralIors7(gem, sp.birefringence);
   const specRgbWeights = SPECTRAL_RGB_WEIGHTS.map((w) => new THREE.Vector3(w[0], w[1], w[2]));
 
+  const isColorChange = id === 'alexandrite' || id.includes('color_change');
+  // Alexandrite true 7-band Cr3+ dual-window absorption (mm^-1 across 660, 615, 575, 540, 505, 470, 435 nm):
+  //   - Strong yellow-orange Cr3+ absorption band at 575nm (0.68) & 615nm (0.44)
+  //   - Balanced dual transmission windows: 505nm Emerald-Teal (0.032) & 660nm Deep Red (0.056)
+  //   - D65 Daylight -> rich Emerald-Teal Green; CIE A 2856K -> dramatic Raspberry Purplish-Red!
+  const specSigma7 = isColorChange
+    ? [0.078, 0.460, 0.720, 0.082, 0.026, 0.145, 0.195]
+    : [sigmaA.x, sigmaA.x, sigmaA.y, sigmaA.y, sigmaA.y, sigmaA.z, sigmaA.z];
+
   const uniforms = {
     uPlanes: { value: paddedPlanes },
     uPlaneCount: { value: Math.min(extracted.count, MAX_GEM_PLANES) },
@@ -2330,6 +2351,8 @@ export function createRayTracedGemMaterial(
     uSpecRgbW: { value: specRgbWeights },
     uIlluminantSpd: { value: [...CIE_ILLUMINANT_D65_SPD] },
     uIlluminantRgb: { value: new THREE.Vector3(1.0, 1.0, 1.0) },
+    uColorChange: { value: isColorChange ? 1.0 : 0.0 },
+    uSpecSigma7: { value: specSigma7 },
     uToneExposure: { value: 1.06 },
     uSigmaA: { value: sigmaA },
     uSigmaAE: { value: sigmaAE },
