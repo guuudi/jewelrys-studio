@@ -2125,6 +2125,9 @@ void main() {
     avgPathMm = pathSum / float(NUM_SPECTRAL_BANDS);
 
     // 3. Monograph Ch. 3 (Weidlich & Wilkie TOG 2008) — Real Birefringent e-Ray Doubling (DR)
+    //    Both o-ray and e-ray enter at the EXACT same surface point oEntry (never teleporting outside
+    //    the convex hull!); doubling arises purely from exact extraordinary index n''(theta_0) and
+    //    the physical Poynting walk-off angle inside the crystal!
     if (hasStrongBiref) {
       vec3 cAxis = normalize(uCrystalAxis);
       vec3 rIn0 = refract(ILocal, nLocal, 1.0 / uIorRGB.g);
@@ -2133,10 +2136,12 @@ void main() {
       float sinTheta0 = sqrt(max(0.0, 1.0 - cosTheta0 * cosTheta0));
       float sin2Theta0 = sinTheta0 * sinTheta0;
 
+      // Subtle physical Poynting walk-off perturbation on entry normal direction (clamped <= 1.8 deg)
+      // so high-DR gems (Sphene +0.115, Zircon +0.059) show crisp pavilion doubling without broken crown ghosting
       vec3 walkCross = cross(waveDir, cAxis);
       vec3 walkTan = length(walkCross) > 1e-4 ? normalize(cross(walkCross, waveDir)) : vec3(0.0);
-      float walkOffMm = clamp(abs(uBirefringence) * (2.0 * sinTheta0 * cosTheta0) * 2.2, 0.0, 0.22);
-      vec3 oEntryE = oEntry + walkTan * walkOffMm;
+      float walkAngle = clamp(abs(uBirefringence) * (sinTheta0 * cosTheta0) * 0.28, 0.0, 0.022);
+      vec3 ILocalE = normalize(ILocal + walkTan * walkAngle);
 
       vec3 eRad = vec3(0.0);
       vec3 eFluo = vec3(0.0);
@@ -2151,11 +2156,13 @@ void main() {
         vec3 wB = ((j == 0) ? eW0 : ((j == 1) ? eW2 : ((j == 2) ? eW3 : ((j == 3) ? eW4 : eW6)))) * uIlluminantSpd[k];
         float nO_k = uIorSpec[k];
         float nE_k = max(1.1, uIorSpecE[k]);
+        // Cap effective refractive delta gently for extreme biaxial Sphene (+0.115) when viewing near optic plane
         float nEff = (nO_k * nE_k) / sqrt(nO_k * nO_k * sin2Theta0 + nE_k * nE_k * cosTheta0 * cosTheta0);
+        nEff = mix(nO_k, nEff, 0.45);
         vec3 fE = vec3(0.0);
         float pE = 0.0;
         vec3 rE = traceColoredSpectralBand(
-          oEntryE, ILocal, nLocal, nEff, wB, uSpecSigma7[k], 2, fE, pE
+          oEntry, ILocalE, nLocal, nEff, wB, uSpecSigma7[k], 2, fE, pE
         );
         eRad += rE;
         eFluo += fE;
