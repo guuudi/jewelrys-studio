@@ -1,0 +1,23 @@
+# Python & virtualenvs
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Node & Frontend build
+frontend/node_modules/
+frontend/dist/
+node_modules/
+dist/
+
+# Project-local caches & generated outputs
+.cache/
+output/
+*.tmp
+*.log
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
